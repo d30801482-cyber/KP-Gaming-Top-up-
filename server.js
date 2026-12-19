@@ -5,111 +5,224 @@ const app = express();
 app.use(express.json());
 
 const DB_URL = "https://gaming-top-up-692ce-default-rtdb.asia-southeast1.firebasedatabase.app/";
-const BOT_TOKEN = "8899225049:AAE9bw4yp5DDzWjfkP6BRf737Za90qIIErU";
+const BOT_TOKEN = process.env.BOT_TOKEN || "8899225049:AAE9bw4yp5DDzWjfkP6BRf737Za90qIIErU";
+
+const REJECT_REASONS = {
+    dep: {
+        bad_dep: "ငွေသွင်းမှု မမှန်ကန်ပါ",
+        fake_slip: "ပြေစာအတု ဖြစ်နေပါသည်",
+        no_match: "ငွေပမာဏ မကိုက်ညီပါ"
+    },
+    game: {
+        wrong_id: "ID မှားယွင်းနေပါသည်",
+        wrong_zone: "Server / Zone ID မှားယွင်းနေပါသည်",
+        maint: "Server Maintenance ဖြစ်နေပါသည်"
+    }
+};
+
+function getMainKeyboard(actionType, orderId) {
+    return {
+        inline_keyboard: [[
+            { text: "✅ အတည်ပြုမည်", callback_data: `${actionType}_approve_${orderId}` },
+            { text: "❌ ငြင်းပယ်မည်", callback_data: `${actionType}_menu_${orderId}` }
+        ]]
+    };
+}
+
+function getReasonKeyboard(actionType, orderId) {
+    if (actionType === 'dep') {
+        return {
+            inline_keyboard: [
+                [{ text: "🚫 ငွေသွင်းမှု မမှန်ကန်ပါ", callback_data: `dep_reject_${orderId}_bad_dep` }],
+                [{ text: "🧾 ပြေစာအတု ဖြစ်နေပါသည်", callback_data: `dep_reject_${orderId}_fake_slip` }],
+                [{ text: "⚖️ ငွေပမာဏ မကိုက်ညီပါ", callback_data: `dep_reject_${orderId}_no_match` }],
+                [{ text: "⬅️ နောက်သို့", callback_data: `dep_back_${orderId}` }]
+            ]
+        };
+    }
+    return {
+        inline_keyboard: [
+            [{ text: "🆔 ID မှားယွင်းနေပါသည်", callback_data: `game_reject_${orderId}_wrong_id` }],
+            [{ text: "🌐 Server/Zone မှားပါသည်", callback_data: `game_reject_${orderId}_wrong_zone` }],
+            [{ text: "🔧 Server Maintenance", callback_data: `game_reject_${orderId}_maint` }],
+            [{ text: "⬅️ နောက်သို့", callback_data: `game_back_${orderId}` }]
+        ]
+    };
+}
 
 app.post('/telegram-webhook', async (req, res) => {
-    const callbackQuery = req.body.callback_query;
+    try {
+        const callbackQuery = req.body.callback_query;
+        if (!callbackQuery) return res.sendStatus(200);
 
-    if (callbackQuery) {
-        const data = callbackQuery.data;
+        const data = callbackQuery.data || "";
         const chatId = callbackQuery.message.chat.id;
         const messageId = callbackQuery.message.message_id;
+        const isPhoto = Boolean(callbackQuery.message.photo);
 
+        // Format: <actionType>_<status>_<orderId>[_<reasonCode>]
         const parts = data.split('_');
-        const actionType = parts[0]; // dep or game
-        const status = parts[1];    // approve or reject
+        const actionType = parts[0]; // dep | game
+        const status = parts[1];     // menu | back | approve | reject
         const orderId = parts[2];
+        const reasonCode = parts.slice(3).join('_');
+
+        if (!orderId) {
+            await answerCallback(callbackQuery.id, "Order ID မတွေ့ပါ");
+            return res.sendStatus(200);
+        }
+
+        if (status === 'menu') {
+            await editTelegramMarkup(chatId, messageId, getReasonKeyboard(actionType, orderId));
+            await answerCallback(callbackQuery.id, "ငြင်းပယ်မည့် အကြောင်းပြချက်ကို ရွေးပါ");
+            return res.sendStatus(200);
+        }
+
+        if (status === 'back') {
+            await editTelegramMarkup(chatId, messageId, getMainKeyboard(actionType, orderId));
+            await answerCallback(callbackQuery.id, "မူလ Menu သို့ ပြန်သွားပါပြီ");
+            return res.sendStatus(200);
+        }
+
+        const orderRes = await axios.get(`${DB_URL}orders/${orderId}.json`);
+        const orderData = orderRes.data;
+
+        if (!orderData || orderData.status !== 'pending') {
+            const doneMsg = `⚠️ **ဤအော်ဒါ ပြီးစီးပြီးသား ဖြစ်ပါသည်။**\nOrder ID: ${orderId}`;
+            if (isPhoto) await editTelegramCaption(chatId, messageId, doneMsg);
+            else await editTelegramMessage(chatId, messageId, doneMsg);
+            await answerCallback(callbackQuery.id, "ပြီးစီးပြီးသား အော်ဒါဖြစ်ပါသည်");
+            return res.sendStatus(200);
+        }
+
+        const nowTime = new Date().toLocaleString('en-GB', { timeZone: 'Asia/Yangon' });
+        const gmailKey = (orderData.gmail || '').replace(/\./g, '_');
 
         if (actionType === 'dep') {
-            const gmailKey = parts[3].replace(/\./g, '_');
-            const amount = parseFloat(parts[4]);
+            const amount = Number(orderData.amount || 0);
 
-            // ငွေသွင်းအော်ဒါအတွက် Double Check
-            const orderRes = await axios.get(`${DB_URL}orders/${orderId}.json`);
-            const orderData = orderRes.data;
-
-            if (orderData && orderData.status === 'pending') {
-                if (status === 'approve') {
-                    // Update User Balance
+            if (status === 'approve') {
+                if (gmailKey) {
                     const userRes = await axios.get(`${DB_URL}users/${gmailKey}.json`);
-                    const userData = userRes.data;
-                    if (userData) {
-                        const newBalance = (userData.balance || 0) + amount;
-                        await axios.patch(`${DB_URL}users/${gmailKey}.json`, { balance: newBalance });
-                    }
-                    await axios.patch(`${DB_URL}orders/${orderId}.json`, { status: 'approved' });
-
-                    // ငွေသွင်းအော်ဒါ (ပုံပါသောကြောင့် Caption ကိုပြောင်းရန်)
-                    await editTelegramCaption(chatId, messageId, `✅ **ငွေသွင်းအတည်ပြုပြီးပါပြီ**\nOrder ID: ${orderId}\nပမာဏ: ${amount.toLocaleString()} MMK\n\n📌 **စစ်ဆေးပြီးပါပြီ**`);
-                } else {
-                    await axios.patch(`${DB_URL}orders/${orderId}.json`, { status: 'rejected' });
-                    
-                    await editTelegramCaption(chatId, messageId, `❌ **ငွေသွင်းငြင်းပယ်လိုက်ပါသည်**\nOrder ID: ${orderId}\n\n📌 **စစ်ဆေးပြီးပါပြီ**`);
+                    const newBalance = Number(userRes.data?.balance || 0) + amount;
+                    await axios.patch(`${DB_URL}users/${gmailKey}.json`, { balance: newBalance });
                 }
-            } else {
-                await editTelegramCaption(chatId, messageId, `⚠️ **ဤငွေသွင်းအော်ဒါ ပြီးစီးပြီးသား ဖြစ်ပါသည်။**\nOrder ID: ${orderId}`);
+                await axios.patch(`${DB_URL}orders/${orderId}.json`, {
+                    status: 'approved',
+                    reason: 'ငွေသွင်းမှု အတည်ပြုပြီးပါပြီ',
+                    time: nowTime
+                });
+                await editTelegramCaption(
+                    chatId,
+                    messageId,
+                    `✅ **ငွေသွင်းအတည်ပြုပြီးပါပြီ**\nOrder ID: ${orderId}\nပမာဏ: ${amount.toLocaleString()} MMK\n⏱️ ${nowTime}`
+                );
+                await answerCallback(callbackQuery.id, "ငွေသွင်းအော်ဒါ အတည်ပြုပြီးပါပြီ");
+            } else if (status === 'reject') {
+                const reasonText = REJECT_REASONS.dep[reasonCode] || "ငြင်းပယ်ခံရပါသည်";
+                await axios.patch(`${DB_URL}orders/${orderId}.json`, {
+                    status: 'rejected',
+                    reason: reasonText,
+                    time: nowTime
+                });
+                await editTelegramCaption(
+                    chatId,
+                    messageId,
+                    `❌ **ငွေသွင်းငြင်းပယ်လိုက်ပါသည်**\nOrder ID: ${orderId}\n📌 အကြောင်းပြချက်: ${reasonText}\n⏱️ ${nowTime}`
+                );
+                await answerCallback(callbackQuery.id, `ငြင်းပယ်ပြီးပါပြီ (${reasonText})`);
             }
-
         } else if (actionType === 'game') {
-            // ဂိမ်းအော်ဒါအတွက် Double Check
-            const orderRes = await axios.get(`${DB_URL}orders/${orderId}.json`);
-            const orderData = orderRes.data;
+            const price = Number(orderData.price || 0);
 
-            if (orderData && orderData.status === 'pending') {
-                if (status === 'approve') {
-                    await axios.patch(`${DB_URL}orders/${orderId}.json`, { status: 'approved' });
-                    
-                    // ဂိမ်းအော်ဒါ (စာသားသက်သက်ဖြစ်သောကြောင့် Text ကိုပြောင်းရန်)
-                    await editTelegramMessage(chatId, messageId, `✅ **ဂိမ်းအော်ဒါ အကောင်အထည်ဖော်ပြီးပါပြီ**\nOrder ID: ${orderId}\n\n📌 **စစ်ဆေးပြီးပါပြီ**`);
-                } else {
-                    // ငြင်းပယ်ပြီး ငွေပြန်အမ်းခြင်း (Double Refund ကာကွယ်ထားသည်)
-                    await axios.patch(`${DB_URL}orders/${orderId}.json`, { status: 'rejected' });
+            if (status === 'approve') {
+                await axios.patch(`${DB_URL}orders/${orderId}.json`, {
+                    status: 'approved',
+                    reason: 'ဂိမ်းအော်ဒါ အကောင်အထည်ဖော်ပြီးပါပြီ',
+                    time: nowTime
+                });
+                await editTelegramMessage(
+                    chatId,
+                    messageId,
+                    `✅ **ဂိမ်းအော်ဒါ အကောင်အထည်ဖော်ပြီးပါပြီ**\nOrder ID: ${orderId}\n⏱️ ${nowTime}`
+                );
+                await answerCallback(callbackQuery.id, "ဂိမ်းအော်ဒါ အတည်ပြုပြီးပါပြီ");
+            } else if (status === 'reject') {
+                const reasonText = REJECT_REASONS.game[reasonCode] || "ငြင်းပယ်ခံရပါသည်";
+                await axios.patch(`${DB_URL}orders/${orderId}.json`, {
+                    status: 'rejected',
+                    reason: reasonText,
+                    time: nowTime
+                });
 
-                    const gmailKey = orderData.gmail.replace(/\./g, '_');
-                    const price = orderData.price;
-
+                if (gmailKey) {
                     const userRes = await axios.get(`${DB_URL}users/${gmailKey}.json`);
-                    const userData = userRes.data;
-                    if (userData) {
-                        const newBalance = (userData.balance || 0) + price;
-                        await axios.patch(`${DB_URL}users/${gmailKey}.json`, { balance: newBalance });
-                    }
-
-                    await editTelegramMessage(chatId, messageId, `❌ **ဂိမ်းအော်ဒါ ငြင်းပယ်ပြီး ငွေပြန်အမ်းပေးလိုက်ပါပြီ**\nOrder ID: ${orderId}\n\n📌 **စစ်ဆေးပြီးပါပြီ**`);
+                    const newBalance = Number(userRes.data?.balance || 0) + price;
+                    await axios.patch(`${DB_URL}users/${gmailKey}.json`, { balance: newBalance });
                 }
-            } else {
-                await editTelegramMessage(chatId, messageId, `⚠️ **ဤဂိမ်းအော်ဒါ ပြီးစီးပြီးသား (သို့) ငြင်းပယ်ပြီးသား ဖြစ်ပါသည်။**\nOrder ID: ${orderId}`);
+
+                await editTelegramMessage(
+                    chatId,
+                    messageId,
+                    `❌ **ဂိမ်းအော်ဒါ ငြင်းပယ်ပြီး ငွေပြန်အမ်းပေးလိုက်ပါပြီ**\nOrder ID: ${orderId}\n📌 အကြောင်းပြချက်: ${reasonText}\n⏱️ ${nowTime}`
+                );
+                await answerCallback(callbackQuery.id, `ငွေပြန်အမ်းပြီးပါပြီ (${reasonText})`);
             }
         }
+
+        res.sendStatus(200);
+    } catch (err) {
+        console.error("Webhook error:", err.message);
+        res.sendStatus(200);
     }
-    res.sendStatus(200);
 });
 
-// စာသားသက်သက် မက်ဆေ့ဂျ်များအတွက်
+async function answerCallback(callbackQueryId, text) {
+    try {
+        await axios.post(`https://api.telegram.org/bot${BOT_TOKEN}/answerCallbackQuery`, {
+            callback_query_id: callbackQueryId,
+            text
+        });
+    } catch (e) {
+        console.error("answerCallback error:", e.message);
+    }
+}
+
+async function editTelegramMarkup(chatId, messageId, replyMarkup) {
+    try {
+        await axios.post(`https://api.telegram.org/bot${BOT_TOKEN}/editMessageReplyMarkup`, {
+            chat_id: chatId,
+            message_id: messageId,
+            reply_markup: replyMarkup
+        });
+    } catch (e) {
+        console.error("editMarkup error:", e.message);
+    }
+}
+
 async function editTelegramMessage(chatId, messageId, text) {
     try {
         await axios.post(`https://api.telegram.org/bot${BOT_TOKEN}/editMessageText`, {
             chat_id: chatId,
             message_id: messageId,
-            text: text,
+            text,
             parse_mode: 'Markdown'
         });
     } catch (e) {
-        console.error("Error editing message:", e);
+        console.error("Error editing message:", e.message);
     }
 }
 
-// ပုံပါသော မက်ဆေ့ဂျ် (ငွေသွင်းပြေစာ) များအတွက် Caption ပြောင်းရန်
 async function editTelegramCaption(chatId, messageId, caption) {
     try {
         await axios.post(`https://api.telegram.org/bot${BOT_TOKEN}/editMessageCaption`, {
             chat_id: chatId,
             message_id: messageId,
-            caption: caption,
+            caption,
             parse_mode: 'Markdown'
         });
     } catch (e) {
-        console.error("Error editing caption:", e);
+        console.error("Error editing caption:", e.message);
     }
 }
 
