@@ -214,9 +214,24 @@
         .btn-admin-glow { width: 100%; padding: 12px; background: linear-gradient(135deg, #0284c7 0%, #38bdf8 100%); color: #ffffff; border: none; border-radius: 10px; font-weight: 600; font-size: 14px; cursor: pointer; margin-top: 14px; box-shadow: 0 4px 15px rgba(56, 189, 248, 0.3); }
         .btn-close-glow { width: 100%; padding: 12px; background: linear-gradient(135deg, #15803d 0%, #22c55e 100%); color: #ffffff; border: none; border-radius: 10px; font-weight: 600; font-size: 14px; cursor: pointer; margin-top: 8px; box-shadow: 0 4px 15px rgba(34, 197, 94, 0.3); }
 
-        .inbox-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 14px; }
-        .inbox-tab { padding: 10px; border-radius: 10px; background: var(--card-black); border: 1px solid var(--border-color); color: var(--text-gray); font-weight: 700; font-size: 13px; text-align: center; cursor: pointer; }
-        .inbox-tab.active { border-color: var(--accent-red); background: rgba(239, 68, 68, 0.16); color: #fff; }
+        .inbox-folder-card {
+            background: var(--card-black);
+            border: 1px solid var(--border-color);
+            border-radius: 12px;
+            padding: 15px;
+            margin-bottom: 12px;
+            cursor: pointer;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            transition: transform 0.15s ease, border-color 0.15s ease;
+        }
+        .inbox-folder-card:hover { transform: translateY(-1px); border-color: var(--primary-blue); }
+        .inbox-folder-title { font-size: 14px; font-weight: 700; color: #f8fafc; }
+        .inbox-folder-sub { font-size: 11px; color: var(--text-gray); margin-top: 3px; }
+        .inbox-folder-right { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 700; }
+        .inbox-back-btn { background: #1e293b; border: 1px solid var(--border-color); color: var(--primary-blue); border-radius: 8px; padding: 6px 12px; font-size: 12px; font-weight: 700; cursor: pointer; margin-bottom: 12px; display: inline-flex; align-items: center; gap: 6px; }
+
         .mail-item { background: var(--card-black); border: 1px solid var(--border-color); border-left: 4px solid var(--text-gray); border-radius: 10px; padding: 12px; margin-bottom: 10px; cursor: pointer; }
         .mail-item.unread { border-color: rgba(239, 68, 68, 0.7); background: #172033; }
         .mail-item.approved { border-left-color: var(--accent-green); }
@@ -276,15 +291,11 @@
     <!-- INBOX / MAIL MODAL -->
     <div id="inboxModal" class="modal hidden" onclick="if(event.target===this) closeInbox()">
         <div class="modal-content">
-            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
                 <div style="font-size:16px; font-weight:700; color:#ff6b6b;">✉️ အသိပေးစာအိတ် (Inbox)</div>
                 <button onclick="closeInbox()" style="background:#334155; color:#fff; border:none; border-radius:8px; padding:5px 10px; cursor:pointer;">ပိတ်မည်</button>
             </div>
-            <div class="inbox-tabs">
-                <div class="inbox-tab active" id="tabMailDeposit" onclick="switchMailTab('deposit')">💰 ငွေသွင်းဘက်</div>
-                <div class="inbox-tab" id="tabMailItems" onclick="switchMailTab('items')">🎮 Items ဘက်</div>
-            </div>
-            <div id="inboxList"></div>
+            <div id="inboxContent"></div>
         </div>
     </div>
 
@@ -566,7 +577,7 @@
     let selectedPubgItem = null;
     let selectedPayType = null;
     let latestOrdersMap = {};
-    let currentMailTab = 'deposit';
+    let currentMailFolder = null; // null = folders view, 'deposit' = ငွေ order, 'items' = item order
     let syncTimer = null;
 
     const mlbbPricing = [
@@ -596,15 +607,33 @@
         set.add(orderId);
         localStorage.setItem(`kp_read_mails_${currentUser.gmail}`, JSON.stringify([...set]));
         updateMailBadge();
-        renderInboxList();
+        renderInboxView();
     }
-    function openInbox() { document.getElementById('inboxModal').classList.remove('hidden'); renderInboxList(); }
-    function closeInbox() { document.getElementById('inboxModal').classList.add('hidden'); }
-    function switchMailTab(tab) {
-        currentMailTab = tab;
-        document.getElementById('tabMailDeposit').classList.toggle('active', tab === 'deposit');
-        document.getElementById('tabMailItems').classList.toggle('active', tab === 'items');
-        renderInboxList();
+    function openInbox() {
+        currentMailFolder = null;
+        document.getElementById('inboxModal').classList.remove('hidden');
+        renderInboxView();
+    }
+    function closeInbox() {
+        currentMailFolder = null;
+        document.getElementById('inboxModal').classList.add('hidden');
+    }
+    function openMailFolder(folder) {
+        currentMailFolder = folder;
+        renderInboxView();
+    }
+    function getOrderSortTime(o) {
+        if (typeof o.updatedAt === 'number') return o.updatedAt;
+        if (typeof o.createdAt === 'number') return o.createdAt;
+        const parsed = Date.parse(o.time || '');
+        return Number.isNaN(parsed) ? 0 : parsed;
+    }
+    function getInboxOrdersByFolder(folder) {
+        if (!currentUser) return [];
+        const list = Object.values(latestOrdersMap)
+            .filter(o => o.gmail === currentUser.gmail && (o.status === 'approved' || o.status === 'rejected'))
+            .filter(o => folder === 'deposit' ? o.type === 'deposit' : o.type !== 'deposit');
+        return list.sort((a, b) => getOrderSortTime(b) - getOrderSortTime(a));
     }
     function updateMailBadge() {
         if (!currentUser) return;
@@ -620,48 +649,81 @@
         showCopyToast();
         window.open(ADMIN_TG_URL, '_blank');
     }
-    function renderInboxList() {
+    function renderInboxView() {
         if (!currentUser) return;
         const readSet = getReadMailSet();
-        const items = Object.values(latestOrdersMap)
-            .filter(o => o.gmail === currentUser.gmail && (o.status === 'approved' || o.status === 'rejected'))
-            .filter(o => currentMailTab === 'deposit' ? o.type === 'deposit' : o.type !== 'deposit')
-            .reverse();
+        const container = document.getElementById('inboxContent');
 
-        const container = document.getElementById('inboxList');
-        if (!items.length) {
-            container.innerHTML = `<div style="text-align:center;color:var(--text-gray);padding:24px;font-size:13px;">ဤအပိုင်းတွင် စာမရှိသေးပါ။</div>`;
+        if (!currentMailFolder) {
+            const depOrders = getInboxOrdersByFolder('deposit');
+            const itemOrders = getInboxOrdersByFolder('items');
+            const depUnread = depOrders.filter(o => !readSet.has(o.orderId)).length;
+            const itemUnread = itemOrders.filter(o => !readSet.has(o.orderId)).length;
+
+            container.innerHTML = `
+                <div class="inbox-folder-card" onclick="openMailFolder('deposit')">
+                    <div>
+                        <div class="inbox-folder-title">ငွေ order</div>
+                        <div class="inbox-folder-sub">စုစုပေါင်း ${depOrders.length} စောင်</div>
+                    </div>
+                    <div class="inbox-folder-right">
+                        <span>${depUnread > 0 ? `📍 ${depUnread}` : '📬'}</span>
+                        <span style="color:var(--primary-blue);">→</span>
+                    </div>
+                </div>
+                <div class="inbox-folder-card" onclick="openMailFolder('items')">
+                    <div>
+                        <div class="inbox-folder-title">item order</div>
+                        <div class="inbox-folder-sub">စုစုပေါင်း ${itemOrders.length} စောင်</div>
+                    </div>
+                    <div class="inbox-folder-right">
+                        <span>${itemUnread > 0 ? `📍 ${itemUnread}` : '📬'}</span>
+                        <span style="color:var(--primary-blue);">→</span>
+                    </div>
+                </div>
+            `;
             return;
         }
 
-        container.innerHTML = items.map(o => {
-            const isUnread = !readSet.has(o.orderId);
-            const isApproved = o.status === 'approved';
-            const title = o.type === 'deposit' ? `ငွေသွင်း (${Number(o.amount || 0).toLocaleString()} MMK)` : `${o.type.toUpperCase()} - ${o.item}`;
-            const statusText = isApproved ? '✅ အောင်မြင်ပါသည်' : '❌ ငြင်းပယ်ခံရပါသည်';
-            const reasonText = o.reason || (isApproved ? 'အတည်ပြုပြီး ပြီးမြောက်ပါပြီ။' : 'အကြောင်းပြချက် မဖော်ပြထားပါ။');
-            const safeOrderId = String(o.orderId).replace(/'/g, '');
-            const safeReason = String(reasonText).replace(/'/g, '');
+        const folderLabel = currentMailFolder === 'deposit' ? 'ငွေ order' : 'item order';
+        const items = getInboxOrdersByFolder(currentMailFolder);
 
-            const appealHtml = (!isApproved && o.type === 'deposit')
-                ? `<div class="appeal-box" onclick="event.stopPropagation(); openAppealChat('${safeOrderId}', '${safeReason}')">
-                     <span>📩 ငွေလွှဲထားလျက် ငြင်းခံရပါက Admin ထံ ဖြေရှင်းချက်ပို့ရန်</span>
-                     <b>Telegram →</b>
-                   </div>`
-                : '';
+        const listHtml = !items.length
+            ? `<div style="text-align:center;color:var(--text-gray);padding:24px;font-size:13px;">ဤအပိုင်းတွင် စာမရှိသေးပါ။</div>`
+            : items.map(o => {
+                const isUnread = !readSet.has(o.orderId);
+                const readIcon = isUnread ? '📍' : '📬';
+                const isApproved = o.status === 'approved';
+                const title = o.type === 'deposit' ? `ငွေသွင်း (${Number(o.amount || 0).toLocaleString()} MMK)` : `${o.type.toUpperCase()} - ${o.item}`;
+                const statusText = isApproved ? '✅ အောင်မြင်ပါသည်' : '❌ ငြင်းပယ်ခံရပါသည်';
+                const reasonText = o.reason || (isApproved ? 'အတည်ပြုပြီး ပြီးမြောက်ပါပြီ။' : 'အကြောင်းပြချက် မဖော်ပြထားပါ။');
+                const safeOrderId = String(o.orderId).replace(/'/g, '');
+                const safeReason = String(reasonText).replace(/'/g, '');
 
-            return `
-                <div class="mail-item ${o.status} ${isUnread ? 'unread' : ''}" onclick="markMailRead('${safeOrderId}')">
-                    <div class="mail-top">
-                        <div class="mail-title">${isUnread ? '🔴 ' : ''}${title} · ${statusText}</div>
-                        <div class="mail-time">${o.time || ''}</div>
+                const appealHtml = (!isApproved && o.type === 'deposit')
+                    ? `<div class="appeal-box" onclick="event.stopPropagation(); openAppealChat('${safeOrderId}', '${safeReason}')">
+                         <span>📩 ငွေလွှဲထားလျက် ငြင်းခံရပါက Admin ထံ ဖြေရှင်းချက်ပို့ရန်</span>
+                         <b>Telegram →</b>
+                       </div>`
+                    : '';
+
+                return `
+                    <div class="mail-item ${o.status} ${isUnread ? 'unread' : ''}" onclick="markMailRead('${safeOrderId}')">
+                        <div class="mail-top">
+                            <div class="mail-title">${readIcon} ${title} · ${statusText}</div>
+                            <div class="mail-time">${o.time || ''}</div>
+                        </div>
+                        <div class="mail-body">Order ID: <b>${o.orderId}</b></div>
+                        <div class="mail-reason">📌 ${reasonText}</div>
+                        ${appealHtml}
                     </div>
-                    <div class="mail-body">Order ID: <b>${o.orderId}</b></div>
-                    <div class="mail-reason">📌 ${reasonText}</div>
-                    ${appealHtml}
-                </div>
-            `;
-        }).join('');
+                `;
+            }).join('');
+
+        container.innerHTML = `
+            <button class="inbox-back-btn" onclick="openMailFolder(null)">← နောက်သို့ (${folderLabel})</button>
+            ${listHtml}
+        `;
     }
 
     function togglePasswordVisibility(inputId, btn) {
@@ -707,7 +769,7 @@
         const text = document.getElementById('toastMsg');
         box.className = 'custom-toast-box ' + type;
         text.innerText = msg;
-        icon.innerText = type === 'error' ? '⚠️' : (type === 'success' ? '✅' : '🔔');
+        icon.innerText = type === 'error' ? '⚠️' : (type === 'success' ? '📨' : '🔔');
         toast.classList.remove('hidden');
     }
     function closeToast() { document.getElementById('customToast').classList.add('hidden'); }
@@ -863,7 +925,8 @@
         if (!selectedPayType || !amount || !lastDigits || !proofFile) return showAlert("အချက်အလက်များ ပြည့်စုံစွာ ဖြည့်ပါ။", 'error');
 
         const orderId = `orkp${Math.floor(1000 + Math.random() * 9000)}`;
-        const time = new Date().toLocaleString();
+        const nowMs = Date.now();
+        const time = new Date(nowMs).toLocaleString();
         const userKey = currentUser.gmail.replace(/\./g, '_');
 
         const formData = new FormData();
@@ -879,10 +942,10 @@
 
         try { await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/sendPhoto`, { method: 'POST', body: formData }); } catch (e) {}
 
-        const txData = { orderId, usId: currentUser.usId, userKey, gmail: currentUser.gmail, type: 'deposit', amount, status: 'pending', time };
+        const txData = { orderId, usId: currentUser.usId, userKey, gmail: currentUser.gmail, type: 'deposit', amount, status: 'pending', time, createdAt: nowMs, updatedAt: nowMs };
         await fetch(`${DB_URL}orders/${orderId}.json`, { method: 'PUT', body: JSON.stringify(txData) });
 
-        showAlert("Order တင်ခြင်း အောင်မြင်ပါသည်။", 'success');
+        showAlert("📨 Order တင်ခြင်း အောင်မြင်ပါသည်။", 'success');
         showNavSection('orderSection', 'navOrder');
     }
 
@@ -895,7 +958,8 @@
 
         const orderId = `ordi${Math.floor(1000 + Math.random() * 9000)}`;
         const userKey = currentUser.gmail.replace(/\./g, '_');
-        const time = new Date().toLocaleString();
+        const nowMs = Date.now();
+        const time = new Date(nowMs).toLocaleString();
 
         const newBalance = currentUser.balance - selectedMlbbItem.price;
         await fetch(`${DB_URL}users/${userKey}/balance.json`, { method: 'PUT', body: JSON.stringify(newBalance) });
@@ -905,10 +969,10 @@
         const msg = `💎 *MLBB Diamond အော်ဒါ*\n1. US: ${currentUser.usId}\n2. Order ID: ${orderId}\n3. Game ID: ${gameId} (${serverId})\n4. Item: ${selectedMlbbItem.name}\n5. ကျသင့်ငွေ: ${selectedMlbbItem.price} MMK`;
         await sendTelegramOrder(msg, `game_approve_${orderId}`, `game_menu_${orderId}`);
 
-        const txData = { orderId, usId: currentUser.usId, userKey, gmail: currentUser.gmail, type: 'mlbb', item: selectedMlbbItem.name, price: selectedMlbbItem.price, gameId, serverId, status: 'pending', time };
+        const txData = { orderId, usId: currentUser.usId, userKey, gmail: currentUser.gmail, type: 'mlbb', item: selectedMlbbItem.name, price: selectedMlbbItem.price, gameId, serverId, status: 'pending', time, createdAt: nowMs, updatedAt: nowMs };
         await fetch(`${DB_URL}orders/${orderId}.json`, { method: 'PUT', body: JSON.stringify(txData) });
 
-        showAlert("Order တင်ခြင်း အောင်မြင်ပါသည်။", 'success');
+        showAlert("📨 Order တင်ခြင်း အောင်မြင်ပါသည်။", 'success');
         showNavSection('orderSection', 'navOrder');
     }
 
@@ -920,7 +984,8 @@
 
         const orderId = `ordp${Math.floor(1000 + Math.random() * 9000)}`;
         const userKey = currentUser.gmail.replace(/\./g, '_');
-        const time = new Date().toLocaleString();
+        const nowMs = Date.now();
+        const time = new Date(nowMs).toLocaleString();
 
         const newBalance = currentUser.balance - selectedPubgItem.price;
         await fetch(`${DB_URL}users/${userKey}/balance.json`, { method: 'PUT', body: JSON.stringify(newBalance) });
@@ -930,10 +995,10 @@
         const msg = `🔥 *PUBG UC အော်ဒါ*\n1. US: ${currentUser.usId}\n2. Order ID: ${orderId}\n3. Game ID: ${gameId}\n4. Item: ${selectedPubgItem.name}\n5. ကျသင့်ငွေ: ${selectedPubgItem.price} MMK`;
         await sendTelegramOrder(msg, `game_approve_${orderId}`, `game_menu_${orderId}`);
 
-        const txData = { orderId, usId: currentUser.usId, userKey, gmail: currentUser.gmail, type: 'pubg', item: selectedPubgItem.name, price: selectedPubgItem.price, gameId, status: 'pending', time };
+        const txData = { orderId, usId: currentUser.usId, userKey, gmail: currentUser.gmail, type: 'pubg', item: selectedPubgItem.name, price: selectedPubgItem.price, gameId, status: 'pending', time, createdAt: nowMs, updatedAt: nowMs };
         await fetch(`${DB_URL}orders/${orderId}.json`, { method: 'PUT', body: JSON.stringify(txData) });
 
-        showAlert("Order တင်ခြင်း အောင်မြင်ပါသည်။", 'success');
+        showAlert("📨 Order တင်ခြင်း အောင်မြင်ပါသည်။", 'success');
         showNavSection('orderSection', 'navOrder');
     }
 
@@ -966,7 +1031,7 @@
             latestOrdersMap = allOrders;
             renderOrdersAndHistory(allOrders);
             updateMailBadge();
-            if (!document.getElementById('inboxModal').classList.contains('hidden')) renderInboxList();
+            if (!document.getElementById('inboxModal').classList.contains('hidden')) renderInboxView();
         };
         tick();
         syncTimer = setInterval(tick, 3000);
@@ -975,7 +1040,9 @@
     function renderOrdersAndHistory(data) {
         if (!data) return;
         let activeHtml = "", historyHtml = "", statementHtml = "";
-        const myOrders = Object.values(data).filter(o => o.gmail === currentUser.gmail).reverse();
+        const myOrders = Object.values(data)
+            .filter(o => o.gmail === currentUser.gmail)
+            .sort((a, b) => getOrderSortTime(b) - getOrderSortTime(a));
 
         myOrders.forEach(o => {
             const timeStr = o.time ? `<div style="font-size:11px; color:var(--text-gray); margin-top:4px;">⏱️ အချိန်: ${o.time}</div>` : '';
