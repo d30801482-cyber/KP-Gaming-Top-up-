@@ -88,14 +88,15 @@ app.post('/telegram-webhook', async (req, res) => {
         const orderData = orderRes.data;
 
         if (!orderData || orderData.status !== 'pending') {
-            const doneMsg = `⚠️ **ဤအော်ဒါ ပြီးစီးပြီးသား ဖြစ်ပါသည်။**\nOrder ID: ${orderId}`;
-            if (isPhoto) await editTelegramCaption(chatId, messageId, doneMsg);
-            else await editTelegramMessage(chatId, messageId, doneMsg);
+            const doneMsg = `⚠️ ဤအော်ဒါ ပြီးစီးပြီးသား ဖြစ်ပါသည်။\nOrder ID: ${orderId}`;
+            if (isPhoto) await editTelegramCaption(chatId, messageId, doneMsg, true);
+            else await editTelegramMessage(chatId, messageId, doneMsg, true);
             await answerCallback(callbackQuery.id, "ပြီးစီးပြီးသား အော်ဒါဖြစ်ပါသည်");
             return res.sendStatus(200);
         }
 
-        const nowTime = new Date().toLocaleString('en-GB', { timeZone: 'Asia/Yangon' });
+        const nowMs = Date.now();
+        const nowTime = new Date(nowMs).toLocaleString('en-GB', { timeZone: 'Asia/Yangon' });
         const gmailKey = (orderData.gmail || '').replace(/\./g, '_');
 
         if (actionType === 'dep') {
@@ -110,12 +111,14 @@ app.post('/telegram-webhook', async (req, res) => {
                 await axios.patch(`${DB_URL}orders/${orderId}.json`, {
                     status: 'approved',
                     reason: 'ငွေသွင်းမှု အတည်ပြုပြီးပါပြီ',
-                    time: nowTime
+                    time: nowTime,
+                    updatedAt: nowMs
                 });
                 await editTelegramCaption(
                     chatId,
                     messageId,
-                    `✅ **ငွေသွင်းအတည်ပြုပြီးပါပြီ**\nOrder ID: ${orderId}\nပမာဏ: ${amount.toLocaleString()} MMK\n⏱️ ${nowTime}`
+                    `✅ ငွေသွင်းအတည်ပြုပြီးပါပြီ\nOrder ID: ${orderId}\nပမာဏ: ${amount.toLocaleString()} MMK\n⏱️ ${nowTime}`,
+                    true
                 );
                 await answerCallback(callbackQuery.id, "ငွေသွင်းအော်ဒါ အတည်ပြုပြီးပါပြီ");
             } else if (status === 'reject') {
@@ -123,12 +126,14 @@ app.post('/telegram-webhook', async (req, res) => {
                 await axios.patch(`${DB_URL}orders/${orderId}.json`, {
                     status: 'rejected',
                     reason: reasonText,
-                    time: nowTime
+                    time: nowTime,
+                    updatedAt: nowMs
                 });
                 await editTelegramCaption(
                     chatId,
                     messageId,
-                    `❌ **ငွေသွင်းငြင်းပယ်လိုက်ပါသည်**\nOrder ID: ${orderId}\n📌 အကြောင်းပြချက်: ${reasonText}\n⏱️ ${nowTime}`
+                    `❌ ငွေသွင်းငြင်းပယ်လိုက်ပါသည်\nOrder ID: ${orderId}\n📌 အကြောင်းပြချက်: ${reasonText}\n⏱️ ${nowTime}`,
+                    true
                 );
                 await answerCallback(callbackQuery.id, `ငြင်းပယ်ပြီးပါပြီ (${reasonText})`);
             }
@@ -139,12 +144,14 @@ app.post('/telegram-webhook', async (req, res) => {
                 await axios.patch(`${DB_URL}orders/${orderId}.json`, {
                     status: 'approved',
                     reason: 'ဂိမ်းအော်ဒါ အကောင်အထည်ဖော်ပြီးပါပြီ',
-                    time: nowTime
+                    time: nowTime,
+                    updatedAt: nowMs
                 });
                 await editTelegramMessage(
                     chatId,
                     messageId,
-                    `✅ **ဂိမ်းအော်ဒါ အကောင်အထည်ဖော်ပြီးပါပြီ**\nOrder ID: ${orderId}\n⏱️ ${nowTime}`
+                    `✅ ဂိမ်းအော်ဒါ အကောင်အထည်ဖော်ပြီးပါပြီ\nOrder ID: ${orderId}\n⏱️ ${nowTime}`,
+                    true
                 );
                 await answerCallback(callbackQuery.id, "ဂိမ်းအော်ဒါ အတည်ပြုပြီးပါပြီ");
             } else if (status === 'reject') {
@@ -152,7 +159,8 @@ app.post('/telegram-webhook', async (req, res) => {
                 await axios.patch(`${DB_URL}orders/${orderId}.json`, {
                     status: 'rejected',
                     reason: reasonText,
-                    time: nowTime
+                    time: nowTime,
+                    updatedAt: nowMs
                 });
 
                 if (gmailKey) {
@@ -164,7 +172,8 @@ app.post('/telegram-webhook', async (req, res) => {
                 await editTelegramMessage(
                     chatId,
                     messageId,
-                    `❌ **ဂိမ်းအော်ဒါ ငြင်းပယ်ပြီး ငွေပြန်အမ်းပေးလိုက်ပါပြီ**\nOrder ID: ${orderId}\n📌 အကြောင်းပြချက်: ${reasonText}\n⏱️ ${nowTime}`
+                    `❌ ဂိမ်းအော်ဒါ ငြင်းပယ်ပြီး ငွေပြန်အမ်းပေးလိုက်ပါပြီ\nOrder ID: ${orderId}\n📌 အကြောင်းပြချက်: ${reasonText}\n⏱️ ${nowTime}`,
+                    true
                 );
                 await answerCallback(callbackQuery.id, `ငွေပြန်အမ်းပြီးပါပြီ (${reasonText})`);
             }
@@ -193,36 +202,44 @@ async function editTelegramMarkup(chatId, messageId, replyMarkup) {
         await axios.post(`https://api.telegram.org/bot${BOT_TOKEN}/editMessageReplyMarkup`, {
             chat_id: chatId,
             message_id: messageId,
-            reply_markup: replyMarkup
+            reply_markup: replyMarkup || { inline_keyboard: [] }
         });
     } catch (e) {
         console.error("editMarkup error:", e.message);
     }
 }
 
-async function editTelegramMessage(chatId, messageId, text) {
+async function editTelegramMessage(chatId, messageId, text, removeButtons = false) {
+    const payload = {
+        chat_id: chatId,
+        message_id: messageId,
+        text
+    };
+    if (removeButtons) {
+        payload.reply_markup = { inline_keyboard: [] };
+    }
     try {
-        await axios.post(`https://api.telegram.org/bot${BOT_TOKEN}/editMessageText`, {
-            chat_id: chatId,
-            message_id: messageId,
-            text,
-            parse_mode: 'Markdown'
-        });
+        await axios.post(`https://api.telegram.org/bot${BOT_TOKEN}/editMessageText`, payload);
     } catch (e) {
         console.error("Error editing message:", e.message);
+        if (removeButtons) await editTelegramMarkup(chatId, messageId, { inline_keyboard: [] });
     }
 }
 
-async function editTelegramCaption(chatId, messageId, caption) {
+async function editTelegramCaption(chatId, messageId, caption, removeButtons = false) {
+    const payload = {
+        chat_id: chatId,
+        message_id: messageId,
+        caption
+    };
+    if (removeButtons) {
+        payload.reply_markup = { inline_keyboard: [] };
+    }
     try {
-        await axios.post(`https://api.telegram.org/bot${BOT_TOKEN}/editMessageCaption`, {
-            chat_id: chatId,
-            message_id: messageId,
-            caption,
-            parse_mode: 'Markdown'
-        });
+        await axios.post(`https://api.telegram.org/bot${BOT_TOKEN}/editMessageCaption`, payload);
     } catch (e) {
         console.error("Error editing caption:", e.message);
+        if (removeButtons) await editTelegramMarkup(chatId, messageId, { inline_keyboard: [] });
     }
 }
 
