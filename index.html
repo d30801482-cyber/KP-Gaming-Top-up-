@@ -622,11 +622,18 @@
         currentMailFolder = folder;
         renderInboxView();
     }
+    function parseTimeMs(timeStr) {
+        const parsed = Date.parse(timeStr || '');
+        return Number.isNaN(parsed) ? 0 : parsed;
+    }
+    function getOrderCreatedTime(o) {
+        if (typeof o.createdAt === 'number') return o.createdAt;
+        return parseTimeMs(o.time);
+    }
     function getOrderSortTime(o) {
         if (typeof o.updatedAt === 'number') return o.updatedAt;
         if (typeof o.createdAt === 'number') return o.createdAt;
-        const parsed = Date.parse(o.time || '');
-        return Number.isNaN(parsed) ? 0 : parsed;
+        return parseTimeMs(o.time);
     }
     function getInboxOrdersByFolder(folder) {
         if (!currentUser) return [];
@@ -1040,21 +1047,33 @@
     function renderOrdersAndHistory(data) {
         if (!data) return;
         let activeHtml = "", historyHtml = "", statementHtml = "";
-        const myOrders = Object.values(data)
-            .filter(o => o.gmail === currentUser.gmail)
+        const myOrders = Object.values(data).filter(o => o.gmail === currentUser.gmail);
+
+        const pendingOrders = myOrders
+            .filter(o => o.status === 'pending')
+            .sort((a, b) => getOrderCreatedTime(b) - getOrderCreatedTime(a));
+
+        const finishedOrders = myOrders
+            .filter(o => o.status !== 'pending')
             .sort((a, b) => getOrderSortTime(b) - getOrderSortTime(a));
 
-        myOrders.forEach(o => {
+        const statementOrders = myOrders
+            .filter(o => (o.type === 'deposit' && o.status === 'approved') || o.type !== 'deposit')
+            .sort((a, b) => getOrderSortTime(b) - getOrderSortTime(a));
+
+        pendingOrders.forEach(o => {
+            const timeStr = o.time ? `<div style="font-size:11px; color:var(--text-gray); margin-top:4px;">⏱️ အချိန်: ${o.time}</div>` : '';
+            activeHtml += `<div class="history-card"><div><b>Order ID:</b> ${o.orderId}</div><div><b>အမျိုးအစား:</b> ${o.type.toUpperCase()}</div><div style="color:var(--primary-blue);">⏳ စောင့်ဆိုင်းဆဲ...</div>${timeStr}</div>`;
+        });
+
+        finishedOrders.forEach(o => {
             const timeStr = o.time ? `<div style="font-size:11px; color:var(--text-gray); margin-top:4px;">⏱️ အချိန်: ${o.time}</div>` : '';
             const reasonStr = o.reason ? `<div style="font-size:12px; color:#fca5a5; margin-top:3px;">📌 ${o.reason}</div>` : '';
+            const isApproved = o.status === 'approved';
+            historyHtml += `<div class="history-card ${isApproved ? 'approved' : 'rejected'}"><div><b>Order ID:</b> ${o.orderId}</div><div>${isApproved ? '✅ အတည်ပြုပြီး' : '❌ ငြင်းပယ်ခံရ (ငွေပြန်အမ်းပြီး)'}</div>${reasonStr}${timeStr}</div>`;
+        });
 
-            if (o.status === 'pending') {
-                activeHtml += `<div class="history-card"><div><b>Order ID:</b> ${o.orderId}</div><div><b>အမျိုးအစား:</b> ${o.type.toUpperCase()}</div><div style="color:var(--primary-blue);">⏳ စောင့်ဆိုင်းဆဲ...</div>${timeStr}</div>`;
-            } else {
-                const isApproved = o.status === 'approved';
-                historyHtml += `<div class="history-card ${isApproved ? 'approved' : 'rejected'}"><div><b>Order ID:</b> ${o.orderId}</div><div>${isApproved ? '✅ အတည်ပြုပြီး' : '❌ ငြင်းပယ်ခံရ (ငွေပြန်အမ်းပြီး)'}</div>${reasonStr}${timeStr}</div>`;
-            }
-
+        statementOrders.forEach(o => {
             if (o.type === 'deposit' && o.status === 'approved') {
                 statementHtml += `<div class="statement-card income"><div><div style="font-weight:bold; color:var(--accent-green);">+${Number(o.amount || 0).toLocaleString()} MMK</div><div style="font-size:12px; color:var(--text-gray);">ငွေဖြည့်ခြင်း အောင်မြင်</div></div><div style="font-size:11px; color:var(--text-gray); text-align:right;">${o.time || ''}</div></div>`;
             } else if (o.type !== 'deposit') {
