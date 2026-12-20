@@ -30,6 +30,14 @@ function validatePassword(pass) {
   return /^(?=.*[A-Z])(?=.*\d)[^-_:;!]{6,}$/.test(pass);
 }
 
+function escapeHtml(value) {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
 async function dbGet(path) {
   const res = await fetch(`${DB_URL}${path}.json`);
   if (!res.ok) throw new Error(`DB GET failed (${res.status})`);
@@ -46,12 +54,17 @@ async function dbPut(path, data) {
   return res.json();
 }
 
-async function sendTelegramMessage(text, replyMarkup = null, chatId = ORDER_CHAT_ID) {
+async function sendTelegramMessage(
+  text,
+  replyMarkup = null,
+  chatId = ORDER_CHAT_ID,
+  parseMode = "Markdown"
+) {
   const payload = {
     chat_id: chatId,
     text,
-    parse_mode: "Markdown",
   };
+  if (parseMode) payload.parse_mode = parseMode;
   if (replyMarkup) payload.reply_markup = replyMarkup;
 
   const res = await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/sendMessage`, {
@@ -109,6 +122,35 @@ async function sendTelegramPhotoBase64(
     body: formData,
   });
   return res.json().catch(() => null);
+}
+
+function buildUserBanKeyboard(userKey, user) {
+  const isBanned = String(user?.status || "active").toLowerCase() === "banned";
+  if (isBanned) {
+    return {
+      inline_keyboard: [[
+        { text: "✅ Ban ဖြည်မည် (Unban)", callback_data: `unban_user_${userKey}` },
+      ]],
+    };
+  }
+  return {
+    inline_keyboard: [[
+      { text: "🚫 အကောင့် Ban မည်", callback_data: `ban_menu_${userKey}` },
+    ]],
+  };
+}
+
+function formatUserInfoHtml(userKey, u, orderCount = 0) {
+  return (
+    `<b>👤 User Info</b>\n` +
+    `• US ID: <code>${escapeHtml(u.usId || "-")}</code>\n` +
+    `• Key: <code>${escapeHtml(userKey)}</code>\n` +
+    `• Gmail: ${escapeHtml(u.gmail || "-")}\n` +
+    `• Balance: ${escapeHtml(u.balance ?? 0)} MMK\n` +
+    `• Status: <b>${escapeHtml(u.status || "active")}</b>\n` +
+    `• Ban Reason: ${escapeHtml(u.banReason || "-")}\n` +
+    `• Orders: ${escapeHtml(orderCount)}`
+  );
 }
 
 // Register
@@ -241,7 +283,7 @@ app.post("/api/deposit", async (req, res) => {
     await sendTelegramPhotoBase64(
       proofBase64,
       proofName,
-      `💰 *ငွေသွင်းအော်ဒါ*\n1. US: ${user.usId}\n2. Order ID: ${orderId}\n3. ပမာဏ: ${amount} MMK\n4. Pay: ${payType}\n5. အချိန်: ${time}\n6. ကုဒ် ၅ လုံး: ${lastDigits}`,
+      `💰 ငွေသွင်းအော်ဒါ\n1. US: ${user.usId}\n2. Order ID: ${orderId}\n3. ပမာဏ: ${amount} MMK\n4. Pay: ${payType}\n5. အချိန်: ${time}\n6. ကုဒ် ၅ လုံး: ${lastDigits}`,
       {
         inline_keyboard: [[
           { text: "✅ အတည်ပြုမည်", callback_data: `dep_approve_${orderId}` },
@@ -295,14 +337,15 @@ app.post("/api/order/mlbb", async (req, res) => {
     await dbPut(`/users/${userKey}/balance`, newBalance);
 
     await sendTelegramMessage(
-      `💎 *MLBB Diamond အော်ဒါ*\n1. US: ${user.usId}\n2. Order ID: ${orderId}\n3. Game ID: ${gameId} (${serverId})\n4. Item: ${item}\n5. ကျသင့်ငွေ: ${price} MMK`,
+      `💎 <b>MLBB Diamond အော်ဒါ</b>\n1. US: ${escapeHtml(user.usId)}\n2. Order ID: <code>${orderId}</code>\n3. Game ID: ${escapeHtml(gameId)} (${escapeHtml(serverId)})\n4. Item: ${escapeHtml(item)}\n5. ကျသင့်ငွေ: ${price} MMK`,
       {
         inline_keyboard: [[
           { text: "✅ အတည်ပြုမည်", callback_data: `game_approve_${orderId}` },
           { text: "❌ ငြင်းပယ်မည်", callback_data: `game_menu_${orderId}` },
         ]],
       },
-      ORDER_CHAT_ID
+      ORDER_CHAT_ID,
+      "HTML"
     );
 
     const txData = {
@@ -351,14 +394,15 @@ app.post("/api/order/pubg", async (req, res) => {
     await dbPut(`/users/${userKey}/balance`, newBalance);
 
     await sendTelegramMessage(
-      `🔥 *PUBG UC အော်ဒါ*\n1. US: ${user.usId}\n2. Order ID: ${orderId}\n3. Game ID: ${gameId}\n4. Item: ${item}\n5. ကျသင့်ငွေ: ${price} MMK`,
+      `🔥 <b>PUBG UC အော်ဒါ</b>\n1. US: ${escapeHtml(user.usId)}\n2. Order ID: <code>${orderId}</code>\n3. Game ID: ${escapeHtml(gameId)}\n4. Item: ${escapeHtml(item)}\n5. ကျသင့်ငွေ: ${price} MMK`,
       {
         inline_keyboard: [[
           { text: "✅ အတည်ပြုမည်", callback_data: `game_approve_${orderId}` },
           { text: "❌ ငြင်းပယ်မည်", callback_data: `game_menu_${orderId}` },
         ]],
       },
-      ORDER_CHAT_ID
+      ORDER_CHAT_ID,
+      "HTML"
     );
 
     const txData = {
@@ -383,7 +427,7 @@ app.post("/api/order/pubg", async (req, res) => {
   }
 });
 
-// Password Recovery Request -> Recovery Group (with DB User info)
+// Password Recovery Request -> Recovery Group
 app.post("/api/recovery-request", async (req, res) => {
   try {
     const gmail = String(req.body?.gmail || "").trim().toLowerCase();
@@ -409,24 +453,25 @@ app.post("/api/recovery-request", async (req, res) => {
     await dbPut(`/recovery_requests/${reqId}`, recData);
 
     await sendTelegramMessage(
-      `🔑 *Password Recovery Request*\n` +
-        `• Req ID: \`${reqId}\`\n` +
-        `• Gmail: ${gmail}\n` +
-        `• US ID (Req): ${recData.userId || "-"}\n` +
-        `• US ID (DB): ${dbUser?.usId || "Not found"}\n` +
-        `• Status (DB): ${dbUser?.status || "-"}\n` +
-        `• Ban Reason: ${dbUser?.banReason || "-"}\n` +
-        `• Balance (DB): ${dbUser?.balance ?? "-"} MMK\n` +
-        `• Orders Hint: ${recData.orderCount}\n` +
-        `• Old Pass Hint: ${recData.oldPasswordHint || "-"}\n` +
-        `• Balance Hint: ${recData.balanceHint} MMK`,
+      `🔑 <b>Password Recovery Request</b>\n` +
+        `• Req ID: <code>${escapeHtml(reqId)}</code>\n` +
+        `• Gmail: ${escapeHtml(gmail)}\n` +
+        `• US ID (Req): ${escapeHtml(recData.userId || "-")}\n` +
+        `• US ID (DB): ${escapeHtml(dbUser?.usId || "Not found")}\n` +
+        `• Status (DB): ${escapeHtml(dbUser?.status || "-")}\n` +
+        `• Ban Reason: ${escapeHtml(dbUser?.banReason || "-")}\n` +
+        `• Balance (DB): ${escapeHtml(dbUser?.balance ?? "-")} MMK\n` +
+        `• Orders Hint: ${escapeHtml(recData.orderCount)}\n` +
+        `• Old Pass Hint: ${escapeHtml(recData.oldPasswordHint || "-")}\n` +
+        `• Balance Hint: ${escapeHtml(recData.balanceHint)} MMK`,
       {
         inline_keyboard: [[
           { text: "✅ အတည်ပြုမည်", callback_data: `rec_approve_${reqId}` },
           { text: "❌ ငြင်းပယ်မည်", callback_data: `rec_reject_${reqId}` },
         ]],
       },
-      RECOVERY_CHAT_ID
+      RECOVERY_CHAT_ID,
+      "HTML"
     );
 
     return res.json({ ok: true, reqId });
@@ -471,9 +516,56 @@ app.post("/api/recovery-reset-password", async (req, res) => {
   }
 });
 
-// Telegram Webhook (Recovery, Deposit, Game callbacks)
+// Telegram Webhook (Commands + Callbacks)
 app.post("/telegram-webhook", async (req, res) => {
   try {
+    // 1. Text Commands (/find US-001)
+    const msg = req.body?.message;
+    if (msg?.text) {
+      const text = String(msg.text).trim();
+      const msgChatId = msg.chat?.id;
+      const match = text.match(/^\/find(?:@\w+)?\s+(.+)$/i);
+
+      if (match && msgChatId) {
+        const query = match[1].trim();
+        const lowerQuery = query.toLowerCase();
+        const users = (await dbGet("/users")) || {};
+
+        const foundEntry = Object.entries(users).find(([key, u]) => {
+          if (!u) return false;
+          return (
+            String(u.usId || "").toLowerCase() === lowerQuery ||
+            String(u.gmail || "").toLowerCase() === lowerQuery ||
+            key.toLowerCase() === lowerQuery
+          );
+        });
+
+        if (!foundEntry) {
+          await sendTelegramMessage(
+            `❌ <code>${escapeHtml(query)}</code> နှင့် ကိုက်ညီသော User မတွေ့ပါ။`,
+            null,
+            msgChatId,
+            "HTML"
+          );
+        } else {
+          const [userKey, u] = foundEntry;
+          const orders = (await dbGet("/orders")) || {};
+          const orderCount = Object.values(orders).filter(
+            (o) => o && (o.userKey === userKey || o.usId === u.usId || o.gmail === u.gmail)
+          ).length;
+
+          await sendTelegramMessage(
+            formatUserInfoHtml(userKey, u, orderCount),
+            buildUserBanKeyboard(userKey, u),
+            msgChatId,
+            "HTML"
+          );
+        }
+        return res.json({ ok: true });
+      }
+    }
+
+    // 2. Inline Button Callbacks
     const cb = req.body?.callback_query;
     if (!cb?.data) return res.json({ ok: true });
 
@@ -481,7 +573,47 @@ app.post("/telegram-webhook", async (req, res) => {
     const chatId = cb.message?.chat?.id || ORDER_CHAT_ID;
     const messageId = cb.message?.message_id;
 
-    if (data.startsWith("rec_approve_")) {
+    if (data.startsWith("ban_menu_")) {
+      const userKey = data.replace("ban_menu_", "");
+      await editTelegramMessageReplyMarkup(chatId, messageId, {
+        inline_keyboard: [
+          [
+            { text: "🚫 Scam / Fraud", callback_data: `ban_user_${userKey}_fraud` },
+            { text: "🚫 Abuse / Spam", callback_data: `ban_user_${userKey}_abuse` },
+          ],
+          [{ text: "↩️ နောက်သို့", callback_data: `ban_back_${userKey}` }],
+        ],
+      });
+      await answerTelegramCallback(cb.id, "Ban လုပ်မည့် အကြောင်းပြချက် ရွေးပါ။");
+    } else if (data.startsWith("ban_back_")) {
+      const userKey = data.replace("ban_back_", "");
+      const u = (await dbGet(`/users/${userKey}`)) || { status: "active" };
+      await editTelegramMessageReplyMarkup(chatId, messageId, buildUserBanKeyboard(userKey, u));
+      await answerTelegramCallback(cb.id, "မူလ ခလုပ်သို့ ပြန်ပြောင်းပြီးပါပြီ။");
+    } else if (data.startsWith("ban_user_")) {
+      const rest = data.replace("ban_user_", "");
+      const isAbuse = rest.endsWith("_abuse");
+      const isFraud = rest.endsWith("_fraud");
+      const userKey = rest.replace(/_(abuse|fraud)$/, "");
+      const reason = isAbuse
+        ? "စည်းကမ်းဖောက်ဖျက်မှု / Spam"
+        : isFraud
+          ? "ငွေလွှဲ/အကောင့် မသမာမှု"
+          : "Admin မှ Ban ထားပါသည်။";
+
+      await dbPut(`/users/${userKey}/status`, "banned");
+      await dbPut(`/users/${userKey}/banReason`, reason);
+      const u = (await dbGet(`/users/${userKey}`)) || { status: "banned", banReason: reason };
+      await editTelegramMessageReplyMarkup(chatId, messageId, buildUserBanKeyboard(userKey, u));
+      await answerTelegramCallback(cb.id, `🚫 ${userKey} ကို Ban ပြီးပါပြီ။`);
+    } else if (data.startsWith("unban_user_")) {
+      const userKey = data.replace("unban_user_", "");
+      await dbPut(`/users/${userKey}/status`, "active");
+      await dbPut(`/users/${userKey}/banReason`, "");
+      const u = (await dbGet(`/users/${userKey}`)) || { status: "active", banReason: "" };
+      await editTelegramMessageReplyMarkup(chatId, messageId, buildUserBanKeyboard(userKey, u));
+      await answerTelegramCallback(cb.id, `✅ ${userKey} ကို Unban ပြီးပါပြီ။`);
+    } else if (data.startsWith("rec_approve_")) {
       const reqId = data.replace("rec_approve_", "");
       await dbPut(`/recovery_requests/${reqId}/status`, "approved");
       await editTelegramMessageReplyMarkup(chatId, messageId);
