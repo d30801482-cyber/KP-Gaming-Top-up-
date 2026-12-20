@@ -138,7 +138,7 @@ async function sendTelegramMessage(chatId, text, replyMarkup = null) {
     }
 }
 
-/* ==================== PASSWORD RECOVERY APIs ==================== */
+/* ==================== PASSWORD RECOVERY APIs (MANUAL ADMIN CHECK) ==================== */
 app.post('/api/recovery-request', async (req, res) => {
     try {
         const gmail = String(req.body.gmail || '').trim().toLowerCase();
@@ -151,34 +151,7 @@ app.post('/api/recovery-request', async (req, res) => {
         const oldPasswordHint = String(req.body.oldPasswordHint || '').trim();
         const balanceHint = Number(req.body.balanceHint || 0);
 
-        const [usersRes, ordersRes] = await Promise.all([
-            axios.get(`${DB_URL}users.json`),
-            axios.get(`${DB_URL}orders.json`)
-        ]);
-        const usersMap = usersRes.data || {};
-        const ordersMap = ordersRes.data || {};
-
-        const scored = Object.entries(usersMap)
-            .filter(([, u]) => u && typeof u === 'object')
-            .map(([key, u]) => {
-                let score = 0;
-                const uGmail = String(u.gmail || '').toLowerCase();
-                const uId = String(u.usId || '').toLowerCase();
-                const uOrders = Object.values(ordersMap).filter(
-                    o => o && (o.userKey === key || (u.gmail && o.gmail === u.gmail)) && o.type && o.type !== 'deposit'
-                ).length;
-
-                if (uGmail === gmail) score += 100;
-                if (userIdInput && uId === userIdInput.toLowerCase()) score += 60;
-                if (orderCountInput > 0 && uOrders === orderCountInput) score += 15;
-                if (oldPasswordHint && String(u.password || '') === oldPasswordHint) score += 20;
-                if (balanceHint > 0 && Math.abs(Number(u.balance || 0) - balanceHint) <= 1000) score += 15;
-
-                return { key, user: u, orderCount: uOrders, score };
-            })
-            .sort((a, b) => b.score - a.score);
-
-        const best = scored[0] || null;
+        const normalizedUserKey = gmail.replace(/\./g, '_');
         const reqId = `rec_${Date.now()}_${Math.floor(1000 + Math.random() * 9000)}`;
 
         const payload = {
@@ -188,23 +161,12 @@ app.post('/api/recovery-request', async (req, res) => {
             orderCountInput,
             oldPasswordHint,
             balanceHint,
-            matchedUserKey: best ? best.key : null,
-            matchedScore: best ? best.score : 0,
+            matchedUserKey: normalizedUserKey,
             status: 'pending',
             createdAt: Date.now()
         };
 
         await axios.put(`${DB_URL}recovery_requests/${reqId}.json`, payload);
-
-        const fdbSummary = best
-            ? [
-                `• User ID: \`${best.user.usId || best.key}\``,
-                `• Gmail: \`${best.user.gmail || '-'}\``,
-                `• Balance: *${Number(best.user.balance || 0).toLocaleString()} MMK*`,
-                `• Orders: *${best.orderCount}*`,
-                `• Score: *${best.score}*`
-            ].join('\n')
-            : "• FDB ထဲတွင် တိုက်ဆိုင်သော User မတွေ့ပါ";
 
         await sendTelegramMessage(
             USER_ADMIN_CHAT_ID,
@@ -213,13 +175,13 @@ app.post('/api/recovery-request', async (req, res) => {
                 ``,
                 `*User ဖြည့်သွင်းချက်*`,
                 `• Gmail: \`${gmail}\``,
+                `• User Key: \`${normalizedUserKey}\``,
                 `• User ID: \`${userIdInput || '-'}\``,
                 `• ဝယ်ယူမှုအကြိမ်ရေ: *${orderCountInput || 0}*`,
                 `• Password Hint: \`${oldPasswordHint || '-'}\``,
                 `• လက်ကျန်ငွေ Hint: *${Number(balanceHint || 0).toLocaleString()} MMK*`,
                 ``,
-                `*FDB အနီးစပ်ဆုံး ကိုက်ညီမှု*`,
-                fdbSummary
+                `🔎 Group ထဲတွင် \`/find ${gmail}\` ဖြင့် User အချက်အလက်ထုတ်ပြီး တိုက်ဆိုင်မှ အတည်ပြုပါ။`
             ].join('\n'),
             {
                 inline_keyboard: [[
@@ -267,10 +229,16 @@ app.post('/api/recovery-reset-password', async (req, res) => {
 
         const usersRes = await axios.get(`${DB_URL}users.json`);
         const usersMap = usersRes.data || {};
-        const targetKey = rec.matchedUserKey || String(rec.gmail || '').replace(/\./g, '_');
+        let targetKey = rec.matchedUserKey || String(rec.gmail || '').replace(/\./g, '_');
 
         if (!usersMap[targetKey]) {
-            return res.status(404).json({ ok: false, error: "FDB ထဲတွင် User မတွေ့ပါ။" });
+            const foundByGmail = rec.gmail ? findUserEntry(usersMap, rec.gmail) : null;
+            const foundById = !foundByGmail && rec.userIdInput ? findUserEntry(usersMap, rec.userIdInput) : null;
+            const found = foundByGmail || foundById;
+            if (!found) {
+                return res.status(404).json({ ok: false, error: "FDB ထဲတွင် User မတွေ့ပါ။" });
+            }
+            targetKey = found[0];
         }
 
         await axios.patch(`${DB_URL}users/${targetKey}.json`, {
@@ -640,8 +608,15 @@ async function editTelegramMessage(chatId, messageId, text, removeButtons = fals
     try {
         await axios.post(`https://api.telegram.org/bot${BOT_TOKEN}/editMessageText`, payload);
     } catch (e) {
-        if (customMarkup) await editTelegramMarkup(chatId, messageId, customMarkup);
-        else if (removeButtons) await editTelegramMarkup(chatId, messageId, { inline_keyboard: [] });
+        try {
+            const plainPayload = { chat_id: chatId, message_id: messageId, text };
+            if (customMarkup) plainPayload.reply_markup = customMarkup;
+            else if (removeButtons) plainPayload.reply_markup = { inline_keyboard: [] };
+            await axios.post(`https://api.telegram.org/bot${BOT_TOKEN}/editMessageText`, plainPayload);
+        } catch (err2) {
+            if (customMarkup) await editTelegramMarkup(chatId, messageId, customMarkup);
+            else if (removeButtons) await editTelegramMarkup(chatId, messageId, { inline_keyboard: [] });
+        }
     }
 }
 async function editTelegramCaption(chatId, messageId, caption, removeButtons = false) {
