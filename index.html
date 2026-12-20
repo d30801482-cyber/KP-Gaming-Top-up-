@@ -231,7 +231,7 @@
         .custom-toast-box.success { border-color: var(--accent-green); box-shadow: 0 0 20px rgba(34, 197, 94, 0.4); }
         @keyframes toastIn { from { transform: scale(0.8); opacity: 0; } to { transform: scale(1); opacity: 1; } }
         .toast-icon { font-size: 32px; margin-bottom: 10px; }
-        .toast-msg { font-size: 14px; color: #f8fafc; margin-bottom: 18px; line-height: 1.5; font-weight: 500; }
+        .toast-msg { font-size: 14px; color: #f8fafc; margin-bottom: 18px; line-height: 1.5; font-weight: 500; white-space: pre-line; }
         .toast-btn { width: 100%; padding: 10px; background: var(--primary-blue); color: #000; border: none; border-radius: 8px; font-weight: bold; cursor: pointer; }
 
         /* Notice & Inbox Modal */
@@ -327,6 +327,49 @@
                 <button onclick="closeInbox()" style="background:#334155; color:#fff; border:none; border-radius:8px; padding:5px 10px; cursor:pointer;">ပိတ်မည်</button>
             </div>
             <div id="inboxContent"></div>
+        </div>
+    </div>
+
+    <!-- PASSWORD RECOVERY MODAL -->
+    <div id="recoveryModal" class="modal hidden" onclick="if(event.target===this) closeRecoveryModal()">
+        <div class="modal-content" style="border-color:#38bdf8; box-shadow:0 0 25px rgba(56,189,248,0.35);">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+                <div style="font-size:16px; font-weight:700; color:#38bdf8;">🔑 Password ပြန်လည်ရယူရန်</div>
+                <button onclick="closeRecoveryModal()" style="background:#334155; color:#fff; border:none; border-radius:8px; padding:5px 10px; cursor:pointer;">ပိတ်မည်</button>
+            </div>
+            <div style="font-size:12px; color:#cbd5e1; line-height:1.6; margin-bottom:12px; background:rgba(56,189,248,0.08); padding:10px; border-radius:8px; border-left:3px solid #38bdf8;">
+                Gmail နှင့် User ID မှတ်မိပါက ထည့်ပါ၊ ဝယ်ယူခဲ့တဲ့အကြိမ်ရေ မှတ်မိပါက ထည့်ပါ၊ အကောင့်မမှတ်မိပဲ Password မှတ်မိပါကလည်း သိသလောက် ထည့်ပေးပါ၊ လက်ကျန်ငွေ မှတ်တမ်း မှတ်မိပါက နီးစပ်ဆုံး ထည့်ပါ။
+            </div>
+            <div class="input-group">
+                <label>Gmail (မဖြစ်မနေ ထည့်ရန်)</label>
+                <input type="email" id="recGmail" placeholder="example@gmail.com">
+            </div>
+            <div class="input-group">
+                <label>User ID (မှတ်မိပါက)</label>
+                <input type="text" id="recUserId" placeholder="US-001">
+            </div>
+            <div class="input-group">
+                <label>ဝယ်ယူခဲ့တဲ့အကြိမ်ရေ (မှတ်မိပါက)</label>
+                <input type="number" id="recOrders" placeholder="0">
+            </div>
+            <div class="input-group">
+                <label>မှတ်မိသလောက် Password</label>
+                <input type="text" id="recOldPass" placeholder="Password မှတ်မိပါက ထည့်ပါ">
+            </div>
+            <div class="input-group">
+                <label>လက်ကျန်ငွေ မှတ်တမ်း (နီးစပ်ဆုံး)</label>
+                <input type="number" id="recBalance" placeholder="0">
+            </div>
+            <button class="btn" id="submitRecoveryBtn" onclick="submitRecoveryRequest()">အတည်ပြုမည်</button>
+            <div id="recStatusText" style="margin-top:12px; font-size:12px; color:#cbd5e1; text-align:center; line-height:1.6;"></div>
+
+            <div id="newPasswordBox" class="hidden" style="margin-top:14px; padding-top:12px; border-top:1px dashed #334155;">
+                <div class="input-group">
+                    <label>Password အသစ်ထည့်ပါ (စာလုံးကြီး၊ ဂဏန်း ပါရမည်၊ -_:;! မပါရ)</label>
+                    <input type="password" id="recNewPass" placeholder="Password အသစ်">
+                </div>
+                <button class="btn" style="background:var(--accent-green); color:#fff;" onclick="submitRecoveryNewPassword()">Password အသစ် အစားထိုးမည်</button>
+            </div>
         </div>
     </div>
 
@@ -610,6 +653,7 @@
     const BOT_TOKEN = "8899225049:AAE9bw4yp5DDzWjfkP6BRf737Za90qIIErU";
     const CHAT_ID = "-1004437985328";
     const ADMIN_TG_URL = "https://t.me/kp_official_1";
+    const API_BASE = "https://kp-gaming-top-up.vercel.app";
 
     let currentUser = null;
     let selectedMlbbItem = null;
@@ -618,6 +662,8 @@
     let latestOrdersMap = {};
     let currentMailFolder = null;
     let syncTimer = null;
+    let currentRecoveryReqId = null;
+    let recoveryPollTimer = null;
 
     const mlbbPricing = [
         { name: "Weekly Pass", price: 7100 }, { name: "💎11", price: 1320 }, { name: "💎22", price: 2490 }, { name: "💎42", price: 3810 }, { name: "💎86", price: 5700 },
@@ -649,6 +695,7 @@
             document.getElementById('mainApp').classList.add('hidden');
             document.getElementById('noticeModal').classList.add('hidden');
             document.getElementById('inboxModal').classList.add('hidden');
+            closeRecoveryModal();
             switchAuth('login');
             const reason = userData.banReason ? `\nအကြောင်းပြချက်: ${userData.banReason}` : '';
             showAlert(`သင့်အကောင့်ကို ပိတ်သိမ်းထားပါသည်။${reason}`, 'error');
@@ -675,7 +722,6 @@
             return true;
         }
 
-        // MLBB: ဂဏန်းအတွဲ ၂ ခုပါရင် User ID နဲ့ Zone ID သီးခြားခွဲထည့်မယ်
         const matches = raw.match(/\d+/g) || [];
         if (matches.length >= 2) {
             document.getElementById('mlbbId').value = matches[0].slice(0, 10);
@@ -859,6 +905,104 @@
         `;
     }
 
+    /* Password Recovery Flow */
+    function forgotPassword() {
+        clearInterval(recoveryPollTimer);
+        currentRecoveryReqId = null;
+        document.getElementById('recGmail').value = '';
+        document.getElementById('recUserId').value = '';
+        document.getElementById('recOrders').value = '';
+        document.getElementById('recOldPass').value = '';
+        document.getElementById('recBalance').value = '';
+        document.getElementById('recNewPass').value = '';
+        document.getElementById('recStatusText').innerText = '';
+        document.getElementById('newPasswordBox').classList.add('hidden');
+        document.getElementById('recoveryModal').classList.remove('hidden');
+    }
+
+    function closeRecoveryModal() {
+        clearInterval(recoveryPollTimer);
+        document.getElementById('recoveryModal').classList.add('hidden');
+    }
+
+    async function submitRecoveryRequest() {
+        const gmail = document.getElementById('recGmail').value.trim().toLowerCase();
+        if (!validateGmail(gmail)) {
+            const msg = "စာတန်းနဲ့ Gmail မမှတ်မိပါက အကြုံးမဝင်ပါ";
+            document.getElementById('recStatusText').innerText = msg;
+            return showAlert(msg, 'error');
+        }
+
+        const payload = {
+            gmail,
+            userId: document.getElementById('recUserId').value.trim(),
+            orderCount: Number(document.getElementById('recOrders').value || 0),
+            oldPasswordHint: document.getElementById('recOldPass').value.trim(),
+            balanceHint: Number(document.getElementById('recBalance').value || 0)
+        };
+
+        try {
+            document.getElementById('recStatusText').innerText = "Admin Group သို့ ပို့နေပါသည်...";
+            const res = await fetch(`${API_BASE}/api/recovery-request`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            });
+            const data = await res.json();
+            if (!data.ok) {
+                const msg = data.error || "စာတန်းနဲ့ Gmail မမှတ်မိပါက အကြုံးမဝင်ပါ";
+                document.getElementById('recStatusText').innerText = msg;
+                return showAlert(msg, 'error');
+            }
+
+            currentRecoveryReqId = data.reqId;
+            document.getElementById('recStatusText').innerText = "⏳ Admin အတည်ပြုချက်ကို စောင့်ဆိုင်းနေပါသည်...";
+
+            clearInterval(recoveryPollTimer);
+            recoveryPollTimer = setInterval(async () => {
+                if (!currentRecoveryReqId) return;
+                const stRes = await fetch(`${API_BASE}/api/recovery-status/${currentRecoveryReqId}`);
+                const st = await stRes.json();
+                if (!st.ok || !st.data) return;
+
+                if (st.data.status === 'approved') {
+                    clearInterval(recoveryPollTimer);
+                    document.getElementById('recStatusText').innerText = "✅ Admin အတည်ပြုပြီးပါပြီ။ Password အသစ် ထည့်ပါ။";
+                    document.getElementById('newPasswordBox').classList.remove('hidden');
+                } else if (st.data.status === 'rejected') {
+                    clearInterval(recoveryPollTimer);
+                    document.getElementById('newPasswordBox').classList.add('hidden');
+                    document.getElementById('recStatusText').innerText = "❌ ငြင်းပယ်ခံရပါသည်။ ဖောင်ထပ်ဖြည့်ပါ။";
+                }
+            }, 3000);
+        } catch (err) {
+            document.getElementById('recStatusText').innerText = "ချိတ်ဆက်မှု မအောင်မြင်ပါ။";
+        }
+    }
+
+    async function submitRecoveryNewPassword() {
+        const newPassword = document.getElementById('recNewPass').value;
+        if (!validatePassword(newPassword)) {
+            return showAlert("Password တွင် စာလုံးကြီးနှင့် ဂဏန်း ပါရမည် (-_:;! မပါရ)။", 'error');
+        }
+        try {
+            const res = await fetch(`${API_BASE}/api/recovery-reset-password`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ reqId: currentRecoveryReqId, newPassword })
+            });
+            const data = await res.json();
+            if (!data.ok) return showAlert(data.error || "ပြောင်း၍ မရပါ။", 'error');
+
+            clearInterval(recoveryPollTimer);
+            document.getElementById('newPasswordBox').classList.add('hidden');
+            document.getElementById('recStatusText').innerText = "✅ Password အသစ် အစားထိုးပြီးပါပြီ။ အမြဲအသုံးပြုလို့ရပါပြီ။";
+            showAlert("Password အသစ် အောင်မြင်စွာ ပြောင်းလဲပြီးပါပြီ!", 'success');
+        } catch (err) {
+            showAlert("ချိတ်ဆက်မှု မအောင်မြင်ပါ။", 'error');
+        }
+    }
+
     function togglePasswordVisibility(inputId, btn) {
         const input = document.getElementById(inputId);
         if (input.type === "password") {
@@ -995,10 +1139,6 @@
     function switchAuth(type) {
         document.getElementById('registerView').classList.toggle('hidden', type !== 'register');
         document.getElementById('loginView').classList.toggle('hidden', type !== 'login');
-    }
-    function forgotPassword() {
-        showAlert("သင့်အကောင့်မှန်ကန်ကြောင်း admin ထံအရင်သက်သေပြပါ", 'info');
-        setTimeout(() => window.open(ADMIN_TG_URL, "_blank"), 1500);
     }
 
     function updateProfileDisplay() {
