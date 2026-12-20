@@ -44,6 +44,37 @@
         .toggle-password { position: absolute; right: 12px; cursor: pointer; color: var(--text-gray); user-select: none; display: flex; align-items: center; justify-content: center; }
         .toggle-password svg { width: 20px; height: 20px; fill: currentColor; }
 
+        /* Game ID Row & Black Paste Button */
+        .id-row { display: flex; gap: 8px; align-items: center; margin-bottom: 15px; }
+        .id-input-group { display: flex; gap: 8px; flex: 1; min-width: 0; }
+        .id-input-group input {
+            padding: 10px;
+            background: var(--card-black);
+            border: 1px solid var(--border-color);
+            color: white;
+            border-radius: 6px;
+            outline: none;
+            min-width: 0;
+        }
+        .paste-btn-black {
+            background: #090d16;
+            color: #e2e8f0;
+            border: 1px solid #334155;
+            border-radius: 6px;
+            padding: 0 10px;
+            height: 40px;
+            font-size: 11px;
+            font-weight: 700;
+            cursor: pointer;
+            white-space: nowrap;
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            transition: background 0.15s ease, border-color 0.15s ease;
+        }
+        .paste-btn-black:hover { background: #111827; border-color: var(--primary-blue); color: var(--primary-blue); }
+        .paste-btn-black:active { transform: scale(0.96); }
+
         .btn { width: 100%; padding: 12px; background: var(--primary-blue); color: #000; border: none; border-radius: 8px; font-weight: bold; cursor: pointer; transition: 0.2s; }
         .btn:hover { opacity: 0.9; }
         .auth-toggle { text-align: center; margin-top: 15px; font-size: 13px; color: var(--text-gray); }
@@ -422,16 +453,24 @@
             </div>
 
             <div id="mlbbForm">
-                <div style="display:flex; gap:10px; margin-bottom:15px;">
-                    <input type="text" id="mlbbId" placeholder="User ID (9-10 လုံး)" style="flex:2; padding:10px; background:var(--card-black); border:1px solid var(--border-color); color:white; border-radius:6px;" oninput="validateMlbb()">
-                    <input type="text" id="mlbbServer" placeholder="Zone ID (4-5 လုံး)" style="flex:1; padding:10px; background:var(--card-black); border:1px solid var(--border-color); color:white; border-radius:6px;" oninput="validateMlbb()">
+                <div class="id-row">
+                    <div class="id-input-group">
+                        <input type="text" id="mlbbId" placeholder="User ID (9-10 လုံး)" inputmode="numeric" pattern="[0-9]*" style="flex:2;" oninput="sanitizeDigits(this); validateMlbb();" onpaste="handleNumericPaste(event, 'mlbb')">
+                        <input type="text" id="mlbbServer" placeholder="Zone ID (4-5 လုံး)" inputmode="numeric" pattern="[0-9]*" style="flex:1;" oninput="sanitizeDigits(this); validateMlbb();" onpaste="handleNumericPaste(event, 'mlbb')">
+                    </div>
+                    <button type="button" class="paste-btn-black" onclick="pasteGameId('mlbb')" title="ကူးထားသော ID ထည့်ရန်">Paste</button>
                 </div>
                 <div class="item-grid" id="mlbbItems"></div>
                 <button class="btn" style="margin-top:15px; background:var(--accent-green); color:white;" onclick="submitMlbbOrder()">Diamond ဖြည့်မည်</button>
             </div>
 
             <div id="pubgForm" class="hidden">
-                <input type="text" id="pubgId" placeholder="PUBG Player ID" style="width:100%; padding:10px; margin-bottom:15px; background:var(--card-black); border:1px solid var(--border-color); color:white; border-radius:6px;" oninput="validatePubg()">
+                <div class="id-row">
+                    <div class="id-input-group">
+                        <input type="text" id="pubgId" placeholder="PUBG Player ID" inputmode="numeric" pattern="[0-9]*" style="width:100%;" oninput="sanitizeDigits(this); validatePubg();" onpaste="handleNumericPaste(event, 'pubg')">
+                    </div>
+                    <button type="button" class="paste-btn-black" onclick="pasteGameId('pubg')" title="ကူးထားသော ID ထည့်ရန်">Paste</button>
+                </div>
                 <div class="item-grid" id="pubgItems"></div>
                 <button class="btn" style="margin-top:15px; background:var(--accent-green); color:white;" onclick="submitPubgOrder()">UC ဝယ်မည်</button>
             </div>
@@ -483,7 +522,7 @@
                 </div>
                 <div class="input-group">
                     <label>လုပ်ငန်းစဉ်နံပါတ် နောက်ဆုံး ၅ လုံး</label>
-                    <input type="text" id="depLastDigits" maxlength="5" placeholder="12345">
+                    <input type="text" id="depLastDigits" maxlength="5" inputmode="numeric" pattern="[0-9]*" placeholder="12345" oninput="sanitizeDigits(this)">
                 </div>
                 <button class="btn" style="background:var(--accent-green); color:white;" onclick="submitDeposit()">အတည်ပြုမည်</button>
             </div>
@@ -577,7 +616,7 @@
     let selectedPubgItem = null;
     let selectedPayType = null;
     let latestOrdersMap = {};
-    let currentMailFolder = null; // null = folders view, 'deposit' = ငွေ order, 'items' = item order
+    let currentMailFolder = null;
     let syncTimer = null;
 
     const mlbbPricing = [
@@ -596,6 +635,72 @@
         { name: "660 UC", price: 43250 }, { name: "1800 UC", price: 108100 },
         { name: "3850 UC", price: 215000 }, { name: "8100 UC", price: 429500 }
     ];
+
+    /* Numeric Sanitize & Paste Helpers */
+    function sanitizeDigits(input) {
+        const cleaned = input.value.replace(/\D/g, '');
+        if (input.value !== cleaned) input.value = cleaned;
+    }
+
+    function applyPastedTextToGame(text, game) {
+        const raw = String(text || '').trim();
+        if (!raw) return false;
+
+        if (game === 'pubg') {
+            const digits = raw.replace(/\D/g, '');
+            if (!digits) return false;
+            document.getElementById('pubgId').value = digits;
+            validatePubg();
+            return true;
+        }
+
+        // MLBB: ဂဏန်းအတွဲ ၂ ခုပါရင် User ID နဲ့ Zone ID သီးခြားခွဲထည့်မယ်
+        const matches = raw.match(/\d+/g) || [];
+        if (matches.length >= 2) {
+            document.getElementById('mlbbId').value = matches[0].slice(0, 10);
+            document.getElementById('mlbbServer').value = matches[1].slice(0, 5);
+            validateMlbb();
+            return true;
+        }
+        if (matches.length === 1) {
+            document.getElementById('mlbbId').value = matches[0].slice(0, 10);
+            validateMlbb();
+            return true;
+        }
+        return false;
+    }
+
+    function handleNumericPaste(event, game) {
+        const clipboardText = (event.clipboardData || window.clipboardData)?.getData('text');
+        if (!clipboardText) return;
+        event.preventDefault();
+        applyPastedTextToGame(clipboardText, game);
+    }
+
+    async function pasteGameId(game) {
+        try {
+            if (!navigator.clipboard || !navigator.clipboard.readText) {
+                return showAlert("ဤ Browser တွင် Clipboard ဖတ်ခွင့် မရရှိပါ။ Input ထဲ နှိပ်ပြီး Paste လုပ်ပါ။", 'error');
+            }
+            const text = await navigator.clipboard.readText();
+            const ok = applyPastedTextToGame(text, game);
+            if (!ok) return showAlert("ကူးထားသောစာထဲတွင် ဂဏန်း ID မတွေ့ပါ။", 'error');
+            showMiniToast("Paste ပြီးပါပြီ");
+        } catch (err) {
+            showAlert("Clipboard ခွင့်ပြုချက် လိုအပ်ပါသည်။", 'error');
+        }
+    }
+
+    function showMiniToast(msg) {
+        const existingToast = document.getElementById('miniCopyToast');
+        if (existingToast) existingToast.remove();
+        const toast = document.createElement('div');
+        toast.id = 'miniCopyToast';
+        toast.className = 'mini-copy-toast';
+        toast.innerText = msg;
+        document.body.appendChild(toast);
+        setTimeout(() => toast.remove(), 1500);
+    }
 
     function getReadMailSet() {
         const key = currentUser ? `kp_read_mails_${currentUser.gmail}` : 'kp_read_mails';
@@ -754,14 +859,7 @@
     }
 
     function showCopyToast() {
-        const existingToast = document.getElementById('miniCopyToast');
-        if (existingToast) existingToast.remove();
-        const toast = document.createElement('div');
-        toast.id = 'miniCopyToast';
-        toast.className = 'mini-copy-toast';
-        toast.innerText = 'Copy ပြီးပါပြီ';
-        document.body.appendChild(toast);
-        setTimeout(() => toast.remove(), 1500);
+        showMiniToast('Copy ပြီးပါပြီ');
     }
 
     function updateFileName(input) {
