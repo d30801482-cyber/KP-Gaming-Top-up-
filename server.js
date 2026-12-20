@@ -41,9 +41,9 @@ async function dbPut(path, data) {
   return res.json();
 }
 
-async function sendTelegramMessage(text, replyMarkup = null) {
+async function sendTelegramMessage(text, replyMarkup = null, chatId = CHAT_ID) {
   const payload = {
-    chat_id: CHAT_ID,
+    chat_id: chatId,
     text,
     parse_mode: "Markdown",
   };
@@ -55,6 +55,31 @@ async function sendTelegramMessage(text, replyMarkup = null) {
     body: JSON.stringify(payload),
   });
   return res.json().catch(() => null);
+}
+
+async function editTelegramMessageReplyMarkup(chatId, messageId, replyMarkup = null) {
+  if (!chatId || !messageId) return;
+  await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/editMessageReplyMarkup`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      chat_id: chatId,
+      message_id: messageId,
+      reply_markup: replyMarkup || { inline_keyboard: [] },
+    }),
+  }).catch(() => {});
+}
+
+async function answerTelegramCallback(callbackQueryId, text, showAlert = false) {
+  await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/answerCallbackQuery`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      callback_query_id: callbackQueryId,
+      text,
+      show_alert: showAlert,
+    }),
+  }).catch(() => {});
 }
 
 async function sendTelegramPhotoBase64(base64Data, fileName, caption, replyMarkup = null) {
@@ -418,19 +443,130 @@ app.post("/api/recovery-reset-password", async (req, res) => {
   }
 });
 
-// Telegram Webhook (Recovery callbacks)
+// Telegram Webhook (Recovery, Deposit, Game callbacks)
 app.post("/telegram-webhook", async (req, res) => {
   try {
     const cb = req.body?.callback_query;
     if (!cb?.data) return res.json({ ok: true });
 
     const data = String(cb.data);
+    const chatId = cb.message?.chat?.id || CHAT_ID;
+    const messageId = cb.message?.message_id;
+
     if (data.startsWith("rec_approve_")) {
       const reqId = data.replace("rec_approve_", "");
       await dbPut(`/recovery_requests/${reqId}/status`, "approved");
+      await editTelegramMessageReplyMarkup(chatId, messageId);
+      await answerTelegramCallback(cb.id, "✅ Password recovery အတည်ပြုပြီးပါပြီ။");
     } else if (data.startsWith("rec_reject_")) {
       const reqId = data.replace("rec_reject_", "");
       await dbPut(`/recovery_requests/${reqId}/status`, "rejected");
+      await editTelegramMessageReplyMarkup(chatId, messageId);
+      await answerTelegramCallback(cb.id, "❌ Password recovery ငြင်းပယ်ပြီးပါပြီ။");
+    } else if (data.startsWith("dep_approve_")) {
+      const orderId = data.replace("dep_approve_", "");
+      const order = await dbGet(`/orders/${orderId}`);
+      if (!order) {
+        await answerTelegramCallback(cb.id, "Order မတွေ့ပါ။", true);
+      } else if (order.status !== "pending") {
+        await answerTelegramCallback(cb.id, `ဒီ Order က ${order.status} ဖြစ်ပြီးသားပါ။`, true);
+      } else {
+        const currentBal = Number((await dbGet(`/users/${order.userKey}/balance`)) || 0);
+        const newBal = currentBal + Number(order.amount || 0);
+        await dbPut(`/users/${order.userKey}/balance`, newBal);
+        await dbPut(`/orders/${orderId}/status`, "approved");
+        await dbPut(`/orders/${orderId}/reason`, "ငွေဖြည့်မှု အတည်ပြုပြီးပါပြီ။");
+        await dbPut(`/orders/${orderId}/updatedAt`, Date.now());
+        await editTelegramMessageReplyMarkup(chatId, messageId);
+        await answerTelegramCallback(cb.id, "✅ ငွေဖြည့်အော်ဒါ အတည်ပြုပြီးပါပြီ။");
+      }
+    } else if (data.startsWith("dep_menu_")) {
+      const orderId = data.replace("dep_menu_", "");
+      await editTelegramMessageReplyMarkup(chatId, messageId, {
+        inline_keyboard: [
+          [
+            { text: "❌ ပြေစာမမှန်ပါ", callback_data: `dep_reject_slip_${orderId}` },
+            { text: "❌ ငွေမဝင်ပါ", callback_data: `dep_reject_norecv_${orderId}` },
+          ],
+          [{ text: "↩️ နောက်သို့", callback_data: `dep_back_${orderId}` }],
+        ],
+      });
+      await answerTelegramCallback(cb.id, "ငြင်းပယ်မည့် အကြောင်းပြချက် ရွေးပါ။");
+    } else if (data.startsWith("dep_back_")) {
+      const orderId = data.replace("dep_back_", "");
+      await editTelegramMessageReplyMarkup(chatId, messageId, {
+        inline_keyboard: [[
+          { text: "✅ အတည်ပြုမည်", callback_data: `dep_approve_${orderId}` },
+          { text: "❌ ငြင်းပယ်မည်", callback_data: `dep_menu_${orderId}` },
+        ]],
+      });
+      await answerTelegramCallback(cb.id, "မူလ ခလုပ်သို့ ပြန်ပြောင်းပြီးပါပြီ။");
+    } else if (data.startsWith("dep_reject_")) {
+      const rest = data.replace("dep_reject_", "");
+      const code = rest.startsWith("slip_") ? "slip" : "norecv";
+      const orderId = rest.replace(/^(slip_|norecv_)/, "");
+      const reason = code === "slip" ? "ပြေစာ အထောက်အထား မပြည့်စုံပါ။" : "ငွေလွှဲ ဝင်ရောက်မှု မတွေ့ရှိပါ။";
+      const order = await dbGet(`/orders/${orderId}`);
+      if (order && order.status === "pending") {
+        await dbPut(`/orders/${orderId}/status`, "rejected");
+        await dbPut(`/orders/${orderId}/reason`, reason);
+        await dbPut(`/orders/${orderId}/updatedAt`, Date.now());
+      }
+      await editTelegramMessageReplyMarkup(chatId, messageId);
+      await answerTelegramCallback(cb.id, "❌ ငွေဖြည့်အော်ဒါ ငြင်းပယ်ပြီးပါပြီ။");
+    } else if (data.startsWith("game_approve_")) {
+      const orderId = data.replace("game_approve_", "");
+      const order = await dbGet(`/orders/${orderId}`);
+      if (!order) {
+        await answerTelegramCallback(cb.id, "Order မတွေ့ပါ။", true);
+      } else if (order.status !== "pending") {
+        await answerTelegramCallback(cb.id, `ဒီ Order က ${order.status} ဖြစ်ပြီးသားပါ။`, true);
+      } else {
+        await dbPut(`/orders/${orderId}/status`, "approved");
+        await dbPut(`/orders/${orderId}/reason`, "Game Top Up ပြီးမြောက်ပါပြီ။");
+        await dbPut(`/orders/${orderId}/updatedAt`, Date.now());
+        await editTelegramMessageReplyMarkup(chatId, messageId);
+        await answerTelegramCallback(cb.id, "✅ Game အော်ဒါ အတည်ပြုပြီးပါပြီ။");
+      }
+    } else if (data.startsWith("game_menu_")) {
+      const orderId = data.replace("game_menu_", "");
+      await editTelegramMessageReplyMarkup(chatId, messageId, {
+        inline_keyboard: [
+          [
+            { text: "❌ ID မှားယွင်းပါသည်", callback_data: `game_reject_id_${orderId}` },
+            { text: "❌ Stock ပြတ်လပ်ပါသည်", callback_data: `game_reject_stock_${orderId}` },
+          ],
+          [{ text: "↩️ နောက်သို့", callback_data: `game_back_${orderId}` }],
+        ],
+      });
+      await answerTelegramCallback(cb.id, "ငြင်းပယ်မည့် အကြောင်းပြချက် ရွေးပါ။");
+    } else if (data.startsWith("game_back_")) {
+      const orderId = data.replace("game_back_", "");
+      await editTelegramMessageReplyMarkup(chatId, messageId, {
+        inline_keyboard: [[
+          { text: "✅ အတည်ပြုမည်", callback_data: `game_approve_${orderId}` },
+          { text: "❌ ငြင်းပယ်မည်", callback_data: `game_menu_${orderId}` },
+        ]],
+      });
+      await answerTelegramCallback(cb.id, "မူလ ခလုပ်သို့ ပြန်ပြောင်းပြီးပါပြီ။");
+    } else if (data.startsWith("game_reject_")) {
+      const rest = data.replace("game_reject_", "");
+      const code = rest.startsWith("id_") ? "id" : "stock";
+      const orderId = rest.replace(/^(id_|stock_)/, "");
+      const reason = code === "id" ? "Game ID / Server ID မှားယွင်းနေပါသည်။" : "Item Stock ခေတ္တပြတ်လပ်နေပါသည်။";
+      const order = await dbGet(`/orders/${orderId}`);
+      if (order && order.status === "pending") {
+        const currentBal = Number((await dbGet(`/users/${order.userKey}/balance`)) || 0);
+        const refundBal = currentBal + Number(order.price || 0);
+        await dbPut(`/users/${order.userKey}/balance`, refundBal);
+        await dbPut(`/orders/${orderId}/status`, "rejected");
+        await dbPut(`/orders/${orderId}/reason`, `${reason} (ငွေပြန်အမ်းပြီး)`);
+        await dbPut(`/orders/${orderId}/updatedAt`, Date.now());
+      }
+      await editTelegramMessageReplyMarkup(chatId, messageId);
+      await answerTelegramCallback(cb.id, "❌ Game အော်ဒါ ငြင်းပယ်ပြီး ငွေပြန်အမ်းပြီးပါပြီ။");
+    } else {
+      await answerTelegramCallback(cb.id, "လုပ်ဆောင်ပြီးပါပြီ။");
     }
 
     return res.json({ ok: true });
