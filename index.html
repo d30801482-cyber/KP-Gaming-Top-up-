@@ -636,6 +636,27 @@
         { name: "3850 UC", price: 215000 }, { name: "8100 UC", price: 429500 }
     ];
 
+    /* Ban Check */
+    function enforceUserStatus(userData) {
+        if (!userData) return true;
+        if (userData.status === 'banned') {
+            currentUser = null;
+            localStorage.removeItem('kp_user_gmail');
+            if (syncTimer) {
+                clearInterval(syncTimer);
+                syncTimer = null;
+            }
+            document.getElementById('mainApp').classList.add('hidden');
+            document.getElementById('noticeModal').classList.add('hidden');
+            document.getElementById('inboxModal').classList.add('hidden');
+            switchAuth('login');
+            const reason = userData.banReason ? `\nအကြောင်းပြချက်: ${userData.banReason}` : '';
+            showAlert(`သင့်အကောင့်ကို ပိတ်သိမ်းထားပါသည်။${reason}`, 'error');
+            return false;
+        }
+        return true;
+    }
+
     /* Numeric Sanitize & Paste Helpers */
     function sanitizeDigits(input) {
         const cleaned = input.value.replace(/\D/g, '');
@@ -912,7 +933,14 @@
             if (check && check.password) return showAlert("ဤ Gmail ဖြင့် အကောင့်ဖွင့်ထားပြီးသား ဖြစ်ပါသည်။", 'error');
             const count = (await (await fetch(`${DB_URL}user_count.json`)).json()) || 0;
             const newCount = count + 1;
-            const userData = { usId: `US-${String(newCount).padStart(3, '0')}`, gmail, password: pass, balance: 0 };
+            const userData = {
+                usId: `US-${String(newCount).padStart(3, '0')}`,
+                gmail,
+                password: pass,
+                balance: 0,
+                status: 'active',
+                banReason: ''
+            };
             await fetch(`${DB_URL}users/${userKey}.json`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(userData) });
             await fetch(`${DB_URL}user_count.json`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(newCount) });
             localStorage.setItem('kp_user_gmail', gmail);
@@ -932,6 +960,7 @@
             showAlert("ခဏစောင့်ပါ...", 'info');
             const userData = await (await fetch(`${DB_URL}users/${userKey}.json`)).json();
             if (userData && userData.password === pass) {
+                if (!enforceUserStatus(userData)) return;
                 localStorage.setItem('kp_user_gmail', gmail);
                 currentUser = userData;
                 closeToast();
@@ -944,7 +973,11 @@
         const gmail = localStorage.getItem('kp_user_gmail');
         if (gmail) {
             fetch(`${DB_URL}users/${gmail.replace(/\./g, '_')}.json`).then(r => r.json()).then(userData => {
-                if (userData) { currentUser = userData; initAppView(); }
+                if (userData) {
+                    if (!enforceUserStatus(userData)) return;
+                    currentUser = userData;
+                    initAppView();
+                }
             });
         }
     }
@@ -1131,7 +1164,11 @@
             if (!currentUser) return;
             const userKey = currentUser.gmail.replace(/\./g, '_');
             const freshUser = await (await fetch(`${DB_URL}users/${userKey}.json`)).json();
-            if (freshUser) { currentUser = freshUser; updateProfileDisplay(); }
+            if (freshUser) {
+                if (!enforceUserStatus(freshUser)) return;
+                currentUser = freshUser;
+                updateProfileDisplay();
+            }
             const allOrders = (await (await fetch(`${DB_URL}orders.json`)).json()) || {};
             latestOrdersMap = allOrders;
             renderOrdersAndHistory(allOrders);
