@@ -122,13 +122,20 @@ function findUserEntry(usersMap, query) {
 }
 
 async function sendTelegramMessage(chatId, text, replyMarkup = null) {
-    const payload = {
+    const basePayload = {
         chat_id: chatId,
         text,
         parse_mode: 'Markdown'
     };
-    if (replyMarkup) payload.reply_markup = replyMarkup;
-    await axios.post(`https://api.telegram.org/bot${BOT_TOKEN}/sendMessage`, payload);
+    if (replyMarkup) basePayload.reply_markup = replyMarkup;
+
+    try {
+        await axios.post(`https://api.telegram.org/bot${BOT_TOKEN}/sendMessage`, basePayload);
+    } catch (err) {
+        const fallbackPayload = { chat_id: chatId, text };
+        if (replyMarkup) fallbackPayload.reply_markup = replyMarkup;
+        await axios.post(`https://api.telegram.org/bot${BOT_TOKEN}/sendMessage`, fallbackPayload);
+    }
 }
 
 /* ==================== PASSWORD RECOVERY APIs ==================== */
@@ -224,8 +231,11 @@ app.post('/api/recovery-request', async (req, res) => {
 
         return res.json({ ok: true, reqId, status: 'pending' });
     } catch (err) {
-        console.error("recovery-request error:", err.message);
-        return res.status(500).json({ ok: false, error: "တောင်းဆိုမှု ပို့၍ မရပါ။" });
+        console.error("recovery-request error:", err?.response?.data || err.message);
+        return res.status(500).json({
+            ok: false,
+            error: err?.response?.data?.error || err.message || "တောင်းဆိုမှု ပို့၍ မရပါ။"
+        });
     }
 });
 
@@ -646,3 +656,5 @@ async function editTelegramCaption(chatId, messageId, caption, removeButtons = f
 
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => console.log(`Server running on port ${PORT}`));
+
+module.exports = app;
