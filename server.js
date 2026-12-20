@@ -4,8 +4,9 @@ const app = express();
 
 app.use(express.json());
 
-const DB_URL = "https://gaming-top-up-692ce-default-rtdb.asia-southeast1.firebasedatabase.app/";
+const DB_URL = (process.env.FIREBASE_DB_URL || "https://gaming-top-up-692ce-default-rtdb.asia-southeast1.firebasedatabase.app/").replace(/\/?$/, '/');
 const BOT_TOKEN = process.env.BOT_TOKEN || "8899225049:AAE9bw4yp5DDzWjfkP6BRf737Za90qIIErU";
+const USER_ADMIN_CHAT_ID = String(process.env.USER_ADMIN_CHAT_ID || "-1005744308757");
 
 const REJECT_REASONS = {
     dep: {
@@ -50,8 +51,173 @@ function getReasonKeyboard(actionType, orderId) {
     };
 }
 
+function getUserKeyboard(userKey, status) {
+    const isBanned = status === 'banned';
+    return {
+        inline_keyboard: [[
+            {
+                text: isBanned ? "✅ Unban (ပြန်ဖွင့်မည်)" : "🚫 Ban (ပိတ်မည်)",
+                callback_data: `${isBanned ? 'usr_unban' : 'usr_ban'}_${userKey}`
+            }
+        ]]
+    };
+}
+
+function formatUserCard(userKey, user, ordersMap) {
+    const userOrders = Object.values(ordersMap || {}).filter(
+        (o) => o && (o.userKey === userKey || (user.gmail && o.gmail === user.gmail))
+    );
+    const purchaseCount = userOrders.filter((o) => o.type && o.type !== 'deposit').length;
+    const status = user.status || 'active';
+
+    return [
+        "👤 *User Profile*",
+        `• User ID: \`${user.usId || '-'}\``,
+        `• Status: ${status === 'banned' ? "🚫 BANNED" : "✅ ACTIVE"}`,
+        `• Gmail: \`${user.gmail || '-'}\``,
+        `• Password: \`${user.password || '-'}\``,
+        `• Balance: *${Number(user.balance || 0).toLocaleString()} MMK*`,
+        `• ဝယ်ယူမှုအရေအတွက်: *${purchaseCount}*`,
+        user.banReason ? `• Ban Reason: ${user.banReason}` : null
+    ].filter(Boolean).join("\n");
+}
+
+function findUserEntry(usersMap, query) {
+    const q = String(query || '').trim().toLowerCase();
+    const normalizedKey = q.replace(/\./g, '_');
+    return Object.entries(usersMap || {}).find(([key, u]) => {
+        if (!u) return false;
+        return (
+            key.toLowerCase() === normalizedKey ||
+            String(u.usId || '').toLowerCase() === q ||
+            String(u.gmail || '').toLowerCase() === q
+        );
+    });
+}
+
+async function sendTelegramMessage(chatId, text, replyMarkup = null) {
+    const payload = {
+        chat_id: chatId,
+        text,
+        parse_mode: 'Markdown'
+    };
+    if (replyMarkup) payload.reply_markup = replyMarkup;
+    await axios.post(`https://api.telegram.org/bot${BOT_TOKEN}/sendMessage`, payload);
+}
+
+async function handleUserAdminMessage(msg) {
+    const chatId = String(msg.chat.id);
+    const text = (msg.text || '').trim();
+    if (!text) return;
+
+    const command = text.split(/\s+/)[0].split('@')[0].toLowerCase();
+
+    if (command === '/help' || command === '/start') {
+        await sendTelegramMessage(
+            chatId,
+            [
+                "🛠️ *User Admin Commands*",
+                "• `/users` - နောက်ဆုံး User ၁၀ ဦး ကြည့်ရန်",
+                "• `/find US-001` သို့မဟုတ် `/find mail@gmail.com` - အကောင့်ရှာရန်",
+                "• `/ban US-001 အကြောင်းပြချက်` - အကောင့်ပိတ်ရန်",
+                "• `/unban US-001` - အကောင့်ပြန်ဖွင့်ရန်"
+            ].join("\n")
+        );
+        return;
+    }
+
+    if (command === '/users') {
+        const [usersRes, ordersRes] = await Promise.all([
+            axios.get(`${DB_URL}users.json`),
+            axios.get(`${DB_URL}orders.json`)
+        ]);
+        const usersMap = usersRes.data || {};
+        const ordersMap = ordersRes.data || {};
+        const entries = Object.entries(usersMap).slice(-10).reverse();
+
+        if (!entries.length) {
+            await sendTelegramMessage(chatId, "User မရှိသေးပါ။");
+            return;
+        }
+
+        for (const [key, user] of entries) {
+            await sendTelegramMessage(
+                chatId,
+                formatUserCard(key, user, ordersMap),
+                getUserKeyboard(key, user.status)
+            );
+        }
+        return;
+    }
+
+    if (command === '/find') {
+        const query = text.replace(/^\/find(@\w+)?\s*/i, '').trim();
+        if (!query) {
+            await sendTelegramMessage(chatId, "အသုံးပြုပုံ: `/find US-001` သို့မဟုတ် `/find example@gmail.com`");
+            return;
+        }
+        const [usersRes, ordersRes] = await Promise.all([
+            axios.get(`${DB_URL}users.json`),
+            axios.get(`${DB_URL}orders.json`)
+        ]);
+        const found = findUserEntry(usersRes.data || {}, query);
+        if (!found) {
+            await sendTelegramMessage(chatId, `❌ "${query}" နှင့် ကိုက်ညီသော User မတွေ့ပါ။`);
+            return;
+        }
+        const [key, user] = found;
+        await sendTelegramMessage(
+            chatId,
+            formatUserCard(key, user, ordersRes.data || {}),
+            getUserKeyboard(key, user.status)
+        );
+        return;
+    }
+
+    if (command === '/ban' || command === '/unban') {
+        const rest = text.replace(/^\/(ban|unban)(@\w+)?\s*/i, '').trim();
+        const parts = rest.split(/\s+/);
+        const target = parts.shift();
+        const reason = parts.join(' ') || (command === '/ban' ? "တရားမဝင် လုပ်ဆောင်မှုကြောင့် ပိတ်သိမ်းထားပါသည်။" : "");
+
+        if (!target) {
+            await sendTelegramMessage(chatId, `အသုံးပြုပုံ: \`${command} US-001\``);
+            return;
+        }
+
+        const usersRes = await axios.get(`${DB_URL}users.json`);
+        const found = findUserEntry(usersRes.data || {}, target);
+        if (!found) {
+            await sendTelegramMessage(chatId, `❌ "${target}" User မတွေ့ပါ။`);
+            return;
+        }
+
+        const [key, user] = found;
+        const nextStatus = command === '/ban' ? 'banned' : 'active';
+        const nextReason = command === '/ban' ? reason : '';
+
+        await axios.patch(`${DB_URL}users/${key}.json`, {
+            status: nextStatus,
+            banReason: nextReason
+        });
+
+        await sendTelegramMessage(
+            chatId,
+            nextStatus === 'banned'
+                ? `🚫 *${user.usId || key}* (${user.gmail || '-'}) ကို Ban လုပ်ပြီးပါပြီ။\n📌 ${nextReason}`
+                : `✅ *${user.usId || key}* (${user.gmail || '-'}) ကို ပြန်ဖွင့်ပြီးပါပြီ။`
+        );
+    }
+}
+
 app.post('/telegram-webhook', async (req, res) => {
     try {
+        const message = req.body.message;
+        if (message && String(message.chat.id) === USER_ADMIN_CHAT_ID) {
+            await handleUserAdminMessage(message);
+            return res.sendStatus(200);
+        }
+
         const callbackQuery = req.body.callback_query;
         if (!callbackQuery) return res.sendStatus(200);
 
@@ -59,6 +225,45 @@ app.post('/telegram-webhook', async (req, res) => {
         const chatId = callbackQuery.message.chat.id;
         const messageId = callbackQuery.message.message_id;
         const isPhoto = Boolean(callbackQuery.message.photo);
+
+        // User Admin Group Ban / Unban Inline Buttons
+        if (data.startsWith('usr_ban_') || data.startsWith('usr_unban_')) {
+            if (String(chatId) !== USER_ADMIN_CHAT_ID) {
+                await answerCallback(callbackQuery.id, "ခွင့်ပြုချက် မရှိပါ");
+                return res.sendStatus(200);
+            }
+            const isBan = data.startsWith('usr_ban_');
+            const userKey = data.replace(isBan ? 'usr_ban_' : 'usr_unban_', '');
+            const [userRes, ordersRes] = await Promise.all([
+                axios.get(`${DB_URL}users/${userKey}.json`),
+                axios.get(`${DB_URL}orders.json`)
+            ]);
+            const user = userRes.data;
+            if (!user) {
+                await answerCallback(callbackQuery.id, "User မတွေ့ပါ");
+                return res.sendStatus(200);
+            }
+
+            const nextStatus = isBan ? 'banned' : 'active';
+            const nextReason = isBan ? "Admin မှ ပိတ်သိမ်းထားပါသည်။" : "";
+            await axios.patch(`${DB_URL}users/${userKey}.json`, {
+                status: nextStatus,
+                banReason: nextReason
+            });
+
+            user.status = nextStatus;
+            user.banReason = nextReason;
+
+            await editTelegramMessage(
+                chatId,
+                messageId,
+                formatUserCard(userKey, user, ordersRes.data || {}),
+                false,
+                getUserKeyboard(userKey, nextStatus)
+            );
+            await answerCallback(callbackQuery.id, isBan ? "Ban ပြီးပါပြီ" : "Unban ပြီးပါပြီ");
+            return res.sendStatus(200);
+        }
 
         // Format: <actionType>_<status>_<orderId>[_<reasonCode>]
         const parts = data.split('_');
@@ -209,20 +414,22 @@ async function editTelegramMarkup(chatId, messageId, replyMarkup) {
     }
 }
 
-async function editTelegramMessage(chatId, messageId, text, removeButtons = false) {
+async function editTelegramMessage(chatId, messageId, text, removeButtons = false, customMarkup = null) {
     const payload = {
         chat_id: chatId,
         message_id: messageId,
-        text
+        text,
+        parse_mode: 'Markdown'
     };
-    if (removeButtons) {
-        payload.reply_markup = { inline_keyboard: [] };
-    }
+    if (customMarkup) payload.reply_markup = customMarkup;
+    else if (removeButtons) payload.reply_markup = { inline_keyboard: [] };
+
     try {
         await axios.post(`https://api.telegram.org/bot${BOT_TOKEN}/editMessageText`, payload);
     } catch (e) {
         console.error("Error editing message:", e.message);
-        if (removeButtons) await editTelegramMarkup(chatId, messageId, { inline_keyboard: [] });
+        if (customMarkup) await editTelegramMarkup(chatId, messageId, customMarkup);
+        else if (removeButtons) await editTelegramMarkup(chatId, messageId, { inline_keyboard: [] });
     }
 }
 
