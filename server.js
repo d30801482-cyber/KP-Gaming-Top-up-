@@ -383,7 +383,7 @@ app.post("/api/order/pubg", async (req, res) => {
   }
 });
 
-// Password Recovery Request -> Recovery Group
+// Password Recovery Request -> Recovery Group (with DB User info)
 app.post("/api/recovery-request", async (req, res) => {
   try {
     const gmail = String(req.body?.gmail || "").trim().toLowerCase();
@@ -391,11 +391,14 @@ app.post("/api/recovery-request", async (req, res) => {
       return res.status(400).json({ ok: false, error: "စာတန်းနဲ့ Gmail မမှတ်မိပါက အကြုံးမဝင်ပါ" });
     }
 
+    const userKey = gmailToKey(gmail);
+    const dbUser = await dbGet(`/users/${userKey}`).catch(() => null);
+
     const reqId = `rec${Date.now()}${Math.floor(100 + Math.random() * 900)}`;
     const recData = {
       reqId,
       gmail,
-      userId: String(req.body?.userId || ""),
+      userId: String(req.body?.userId || dbUser?.usId || ""),
       orderCount: Number(req.body?.orderCount || 0),
       oldPasswordHint: String(req.body?.oldPasswordHint || ""),
       balanceHint: Number(req.body?.balanceHint || 0),
@@ -406,7 +409,17 @@ app.post("/api/recovery-request", async (req, res) => {
     await dbPut(`/recovery_requests/${reqId}`, recData);
 
     await sendTelegramMessage(
-      `🔑 *Password Recovery Request*\n• Req ID: \`${reqId}\`\n• Gmail: ${gmail}\n• User ID: ${recData.userId || "-"}\n• Orders: ${recData.orderCount}\n• Old Pass Hint: ${recData.oldPasswordHint || "-"}\n• Balance Hint: ${recData.balanceHint} MMK`,
+      `🔑 *Password Recovery Request*\n` +
+        `• Req ID: \`${reqId}\`\n` +
+        `• Gmail: ${gmail}\n` +
+        `• US ID (Req): ${recData.userId || "-"}\n` +
+        `• US ID (DB): ${dbUser?.usId || "Not found"}\n` +
+        `• Status (DB): ${dbUser?.status || "-"}\n` +
+        `• Ban Reason: ${dbUser?.banReason || "-"}\n` +
+        `• Balance (DB): ${dbUser?.balance ?? "-"} MMK\n` +
+        `• Orders Hint: ${recData.orderCount}\n` +
+        `• Old Pass Hint: ${recData.oldPasswordHint || "-"}\n` +
+        `• Balance Hint: ${recData.balanceHint} MMK`,
       {
         inline_keyboard: [[
           { text: "✅ အတည်ပြုမည်", callback_data: `rec_approve_${reqId}` },
