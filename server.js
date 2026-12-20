@@ -8,7 +8,12 @@ const DB_URL =
   "https://gaming-top-up-692ce-default-rtdb.asia-southeast1.firebasedatabase.app";
 const BOT_TOKEN =
   process.env.BOT_TOKEN || "8899225049:AAE9bw4yp5DDzWjfkP6BRf737Za90qIIErU";
-const CHAT_ID = process.env.CHAT_ID || "-1004437985328";
+const ORDER_CHAT_ID =
+  process.env.ORDER_CHAT_ID ||
+  process.env.CHAT_ID ||
+  "-1004437985328";
+const RECOVERY_CHAT_ID =
+  process.env.RECOVERY_CHAT_ID || "-1005744308757";
 
 function gmailToKey(gmail) {
   return String(gmail || "")
@@ -41,7 +46,7 @@ async function dbPut(path, data) {
   return res.json();
 }
 
-async function sendTelegramMessage(text, replyMarkup = null, chatId = CHAT_ID) {
+async function sendTelegramMessage(text, replyMarkup = null, chatId = ORDER_CHAT_ID) {
   const payload = {
     chat_id: chatId,
     text,
@@ -82,11 +87,17 @@ async function answerTelegramCallback(callbackQueryId, text, showAlert = false) 
   }).catch(() => {});
 }
 
-async function sendTelegramPhotoBase64(base64Data, fileName, caption, replyMarkup = null) {
+async function sendTelegramPhotoBase64(
+  base64Data,
+  fileName,
+  caption,
+  replyMarkup = null,
+  chatId = ORDER_CHAT_ID
+) {
   const cleaned = String(base64Data || "").replace(/^data:image\/\w+;base64,/, "");
   const buffer = Buffer.from(cleaned, "base64");
   const formData = new FormData();
-  formData.append("chat_id", CHAT_ID);
+  formData.append("chat_id", chatId);
   formData.append("photo", new Blob([buffer]), fileName || "proof.jpg");
   formData.append("caption", caption);
   if (replyMarkup) {
@@ -205,7 +216,7 @@ app.post("/api/change-password", async (req, res) => {
   }
 });
 
-// Deposit
+// Deposit -> Order Group
 app.post("/api/deposit", async (req, res) => {
   try {
     const gmail = String(req.body?.gmail || "").trim().toLowerCase();
@@ -236,7 +247,8 @@ app.post("/api/deposit", async (req, res) => {
           { text: "✅ အတည်ပြုမည်", callback_data: `dep_approve_${orderId}` },
           { text: "❌ ငြင်းပယ်မည်", callback_data: `dep_menu_${orderId}` },
         ]],
-      }
+      },
+      ORDER_CHAT_ID
     );
 
     const txData = {
@@ -259,7 +271,7 @@ app.post("/api/deposit", async (req, res) => {
   }
 });
 
-// MLBB Order
+// MLBB Order -> Order Group
 app.post("/api/order/mlbb", async (req, res) => {
   try {
     const gmail = String(req.body?.gmail || "").trim().toLowerCase();
@@ -289,7 +301,8 @@ app.post("/api/order/mlbb", async (req, res) => {
           { text: "✅ အတည်ပြုမည်", callback_data: `game_approve_${orderId}` },
           { text: "❌ ငြင်းပယ်မည်", callback_data: `game_menu_${orderId}` },
         ]],
-      }
+      },
+      ORDER_CHAT_ID
     );
 
     const txData = {
@@ -315,7 +328,7 @@ app.post("/api/order/mlbb", async (req, res) => {
   }
 });
 
-// PUBG Order
+// PUBG Order -> Order Group
 app.post("/api/order/pubg", async (req, res) => {
   try {
     const gmail = String(req.body?.gmail || "").trim().toLowerCase();
@@ -344,7 +357,8 @@ app.post("/api/order/pubg", async (req, res) => {
           { text: "✅ အတည်ပြုမည်", callback_data: `game_approve_${orderId}` },
           { text: "❌ ငြင်းပယ်မည်", callback_data: `game_menu_${orderId}` },
         ]],
-      }
+      },
+      ORDER_CHAT_ID
     );
 
     const txData = {
@@ -369,7 +383,7 @@ app.post("/api/order/pubg", async (req, res) => {
   }
 });
 
-// Password Recovery Request
+// Password Recovery Request -> Recovery Group
 app.post("/api/recovery-request", async (req, res) => {
   try {
     const gmail = String(req.body?.gmail || "").trim().toLowerCase();
@@ -398,7 +412,8 @@ app.post("/api/recovery-request", async (req, res) => {
           { text: "✅ အတည်ပြုမည်", callback_data: `rec_approve_${reqId}` },
           { text: "❌ ငြင်းပယ်မည်", callback_data: `rec_reject_${reqId}` },
         ]],
-      }
+      },
+      RECOVERY_CHAT_ID
     );
 
     return res.json({ ok: true, reqId });
@@ -450,7 +465,7 @@ app.post("/telegram-webhook", async (req, res) => {
     if (!cb?.data) return res.json({ ok: true });
 
     const data = String(cb.data);
-    const chatId = cb.message?.chat?.id || CHAT_ID;
+    const chatId = cb.message?.chat?.id || ORDER_CHAT_ID;
     const messageId = cb.message?.message_id;
 
     if (data.startsWith("rec_approve_")) {
