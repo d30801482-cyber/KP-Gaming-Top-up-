@@ -338,30 +338,32 @@
                 <div style="font-size:16px; font-weight:700; color:#38bdf8;">🔑 Password ပြန်လည်ရယူရန်</div>
                 <button onclick="closeRecoveryModal()" style="background:#334155; color:#fff; border:none; border-radius:8px; padding:5px 10px; cursor:pointer;">ပိတ်မည်</button>
             </div>
-            <div style="font-size:12px; color:#cbd5e1; line-height:1.6; margin-bottom:12px; background:rgba(56,189,248,0.08); padding:10px; border-radius:8px; border-left:3px solid #38bdf8;">
-                Gmail နှင့် User ID မှတ်မိပါက ထည့်ပါ၊ ဝယ်ယူခဲ့တဲ့အကြိမ်ရေ မှတ်မိပါက ထည့်ပါ၊ အကောင့်မမှတ်မိပဲ Password မှတ်မိပါကလည်း သိသလောက် ထည့်ပေးပါ၊ လက်ကျန်ငွေ မှတ်တမ်း မှတ်မိပါက နီးစပ်ဆုံး ထည့်ပါ။
+            <div id="recoveryRequestForm">
+                <div style="font-size:12px; color:#cbd5e1; line-height:1.6; margin-bottom:12px; background:rgba(56,189,248,0.08); padding:10px; border-radius:8px; border-left:3px solid #38bdf8;">
+                    Gmail နှင့် User ID မှတ်မိပါက ထည့်ပါ၊ ဝယ်ယူခဲ့တဲ့အကြိမ်ရေ မှတ်မိပါက ထည့်ပါ၊ အကောင့်မမှတ်မိပဲ Password မှတ်မိပါကလည်း သိသလောက် ထည့်ပေးပါ၊ လက်ကျန်ငွေ မှတ်တမ်း မှတ်မိပါက နီးစပ်ဆုံး ထည့်ပါ။
+                </div>
+                <div class="input-group">
+                    <label>Gmail (မဖြစ်မနေ ထည့်ရန်)</label>
+                    <input type="email" id="recGmail" placeholder="example@gmail.com">
+                </div>
+                <div class="input-group">
+                    <label>User ID (မှတ်မိပါက)</label>
+                    <input type="text" id="recUserId" placeholder="US-001">
+                </div>
+                <div class="input-group">
+                    <label>ဝယ်ယူခဲ့တဲ့အကြိမ်ရေ (မှတ်မိပါက)</label>
+                    <input type="number" id="recOrders" placeholder="0">
+                </div>
+                <div class="input-group">
+                    <label>မှတ်မိသလောက် Password</label>
+                    <input type="text" id="recOldPass" placeholder="Password မှတ်မိပါက ထည့်ပါ">
+                </div>
+                <div class="input-group">
+                    <label>လက်ကျန်ငွေ မှတ်တမ်း (နီးစပ်ဆုံး)</label>
+                    <input type="number" id="recBalance" placeholder="0">
+                </div>
+                <button class="btn" id="submitRecoveryBtn" onclick="submitRecoveryRequest()">အတည်ပြုမည်</button>
             </div>
-            <div class="input-group">
-                <label>Gmail (မဖြစ်မနေ ထည့်ရန်)</label>
-                <input type="email" id="recGmail" placeholder="example@gmail.com">
-            </div>
-            <div class="input-group">
-                <label>User ID (မှတ်မိပါက)</label>
-                <input type="text" id="recUserId" placeholder="US-001">
-            </div>
-            <div class="input-group">
-                <label>ဝယ်ယူခဲ့တဲ့အကြိမ်ရေ (မှတ်မိပါက)</label>
-                <input type="number" id="recOrders" placeholder="0">
-            </div>
-            <div class="input-group">
-                <label>မှတ်မိသလောက် Password</label>
-                <input type="text" id="recOldPass" placeholder="Password မှတ်မိပါက ထည့်ပါ">
-            </div>
-            <div class="input-group">
-                <label>လက်ကျန်ငွေ မှတ်တမ်း (နီးစပ်ဆုံး)</label>
-                <input type="number" id="recBalance" placeholder="0">
-            </div>
-            <button class="btn" id="submitRecoveryBtn" onclick="submitRecoveryRequest()">အတည်ပြုမည်</button>
             <div id="recStatusText" style="margin-top:12px; font-size:12px; color:#cbd5e1; text-align:center; line-height:1.6;"></div>
 
             <div id="newPasswordBox" class="hidden" style="margin-top:14px; padding-top:12px; border-top:1px dashed #334155;">
@@ -369,7 +371,16 @@
                     <label>Password အသစ်ထည့်ပါ (စာလုံးကြီး၊ ဂဏန်း ပါရမည်၊ -_:;! မပါရ)</label>
                     <input type="password" id="recNewPass" placeholder="Password အသစ်">
                 </div>
-                <button class="btn" style="background:var(--accent-green); color:#fff;" onclick="submitRecoveryNewPassword()">Password အသစ် အစားထိုးမည်</button>
+                <button class="btn" id="resetPassBtn" style="background:var(--accent-green); color:#fff;" onclick="submitRecoveryNewPassword()">Password အသစ် အစားထိုးမည်</button>
+            </div>
+
+            <div id="passwordReplacedBox" class="hidden" style="margin-top:14px; padding:14px; border-radius:12px; background:rgba(34,197,94,0.12); border:1px solid var(--accent-green); text-align:center;">
+                <div style="font-size:13px; color:#86efac; font-weight:700; margin-bottom:10px;">
+                    ✅ Password အသစ် အစားထိုးပြီးပါပြီ။
+                </div>
+                <button class="btn" style="background:var(--primary-blue); color:#000;" onclick="goToLoginAfterRecovery()">
+                    Login ပြန်ဝင်ရန်
+                </button>
             </div>
         </div>
     </div>
@@ -665,6 +676,7 @@
     let syncTimer = null;
     let currentRecoveryReqId = null;
     let recoveryPollTimer = null;
+    let lastRecoveredGmail = '';
 
     const mlbbPricing = [
         { name: "Weekly Pass", price: 7100 }, { name: "💎11", price: 1320 }, { name: "💎22", price: 2490 }, { name: "💎42", price: 3810 }, { name: "💎86", price: 5700 },
@@ -910,6 +922,7 @@
     function forgotPassword() {
         clearInterval(recoveryPollTimer);
         currentRecoveryReqId = null;
+        lastRecoveredGmail = '';
         document.getElementById('recGmail').value = '';
         document.getElementById('recUserId').value = '';
         document.getElementById('recOrders').value = '';
@@ -917,8 +930,11 @@
         document.getElementById('recBalance').value = '';
         document.getElementById('recNewPass').value = '';
         document.getElementById('recStatusText').innerText = '';
+        document.getElementById('recoveryRequestForm').classList.remove('hidden');
         document.getElementById('newPasswordBox').classList.add('hidden');
+        document.getElementById('passwordReplacedBox').classList.add('hidden');
         document.getElementById('submitRecoveryBtn').disabled = false;
+        document.getElementById('resetPassBtn').disabled = false;
         document.getElementById('recoveryModal').classList.remove('hidden');
     }
 
@@ -979,6 +995,7 @@
                     if (st.data.status === 'approved') {
                         clearInterval(recoveryPollTimer);
                         btn.disabled = false;
+                        document.getElementById('recoveryRequestForm').classList.add('hidden');
                         document.getElementById('recStatusText').innerText = "✅ Admin အတည်ပြုပြီးပါပြီ။ Password အသစ် ထည့်ပါ။";
                         document.getElementById('newPasswordBox').classList.remove('hidden');
                     } else if (st.data.status === 'rejected') {
@@ -1001,6 +1018,10 @@
         if (!validatePassword(newPassword)) {
             return showAlert("Password တွင် စာလုံးကြီးနှင့် ဂဏန်း ပါရမည် (-_:;! မပါရ)။", 'error');
         }
+
+        const resetBtn = document.getElementById('resetPassBtn');
+        resetBtn.disabled = true;
+
         try {
             const res = await fetch(`${API_BASE}/api/recovery-reset-password`, {
                 method: 'POST',
@@ -1008,16 +1029,35 @@
                 body: JSON.stringify({ reqId: currentRecoveryReqId, newPassword })
             });
             const data = await res.json();
-            if (!res.ok || !data.ok) return showAlert(data.error || "ပြောင်း၍ မရပါ။", 'error');
+            if (!res.ok || !data.ok) {
+                resetBtn.disabled = false;
+                return showAlert(data.error || "ပြောင်း၍ မရပါ။", 'error');
+            }
 
             clearInterval(recoveryPollTimer);
+            lastRecoveredGmail = document.getElementById('recGmail').value.trim().toLowerCase();
+
             document.getElementById('newPasswordBox').classList.add('hidden');
-            document.getElementById('recStatusText').innerText = "✅ Password အသစ် အစားထိုးပြီးပါပြီ။ အမြဲအသုံးပြုလို့ရပါပြီ။";
-            showAlert("Password အသစ် အောင်မြင်စွာ ပြောင်းလဲပြီးပါပြီ!", 'success');
+            document.getElementById('recStatusText').innerText = "";
+            document.getElementById('passwordReplacedBox').classList.remove('hidden');
         } catch (err) {
+            resetBtn.disabled = false;
             const detail = err && err.message ? err.message : 'Network Error';
             showAlert(`ချိတ်ဆက်မှု မအောင်မြင်ပါ။ (${detail})`, 'error');
         }
+    }
+
+    function goToLoginAfterRecovery() {
+        const gmailToFill = lastRecoveredGmail || document.getElementById('recGmail').value.trim().toLowerCase();
+        closeRecoveryModal();
+        document.getElementById('recoveryRequestForm').classList.remove('hidden');
+        document.getElementById('passwordReplacedBox').classList.add('hidden');
+        switchAuth('login');
+        if (gmailToFill) {
+            document.getElementById('loginGmail').value = gmailToFill;
+        }
+        document.getElementById('loginPass').value = '';
+        document.getElementById('loginPass').focus();
     }
 
     function togglePasswordVisibility(inputId, btn) {
