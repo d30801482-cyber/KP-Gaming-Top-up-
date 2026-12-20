@@ -661,9 +661,6 @@
 </div>
 
 <script>
-    const DB_URL = "https://gaming-top-up-692ce-default-rtdb.asia-southeast1.firebasedatabase.app/";
-    const BOT_TOKEN = "8899225049:AAE9bw4yp5DDzWjfkP6BRf737Za90qIIErU";
-    const CHAT_ID = "-1004437985328";
     const ADMIN_TG_URL = "https://t.me/kp_official_1";
     const API_BASE = "https://kp-gaming-top-up.vercel.app";
 
@@ -1127,28 +1124,19 @@
         const pass = document.getElementById('regPass').value.trim();
         if (!validateGmail(gmail)) return showAlert("Gmail တွင် @gmail.com ပါရှိရပါမည်။", 'error');
         if (!validatePassword(pass)) return showAlert("Password တွင် စာလုံးကြီးနှင့် ဂဏန်း ပါရမည်။", 'error');
-        const userKey = gmail.replace(/\./g, '_');
+
         try {
             showAlert("ခဏစောင့်ပါ...", 'info');
-            const res = await fetch(`${DB_URL}users/${userKey}.json`);
-            if (!res.ok) return showAlert(`DB Error (${res.status})`, 'error');
-            const check = await res.json();
-            if (check && check.password) return showAlert("ဤ Gmail ဖြင့် အကောင့်ဖွင့်ထားပြီးသား ဖြစ်ပါသည်။", 'error');
-            const countRes = await fetch(`${DB_URL}user_count.json`);
-            const count = (await countRes.json()) || 0;
-            const newCount = count + 1;
-            const userData = {
-                usId: `US-${String(newCount).padStart(3, '0')}`,
-                gmail,
-                password: pass,
-                balance: 0,
-                status: 'active',
-                banReason: ''
-            };
-            await fetch(`${DB_URL}users/${userKey}.json`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(userData) });
-            await fetch(`${DB_URL}user_count.json`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(newCount) });
+            const res = await fetch(`${API_BASE}/api/register`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ gmail, password: pass })
+            });
+            const data = await res.json();
+            if (!res.ok || !data.ok) return showAlert(data.error || "အကောင့်ဖွင့်၍ မရပါ။", 'error');
+
             localStorage.setItem('kp_user_gmail', gmail);
-            currentUser = userData;
+            currentUser = data.user;
             closeToast();
             initAppView();
             showAlert("အကောင့်သစ် အောင်မြင်စွာ ဖွင့်ပြီးပါပြီ!", 'success');
@@ -1161,19 +1149,22 @@
         const gmail = document.getElementById('loginGmail').value.trim().toLowerCase();
         const pass = document.getElementById('loginPass').value.trim();
         if (!gmail || !pass) return showAlert("Gmail နှင့် Password ရိုက်ထည့်ပါ", 'error');
-        const userKey = gmail.replace(/\./g, '_');
+
         try {
             showAlert("ခဏစောင့်ပါ...", 'info');
-            const res = await fetch(`${DB_URL}users/${userKey}.json`);
-            if (!res.ok) return showAlert(`DB Error (${res.status})`, 'error');
-            const userData = await res.json();
-            if (userData && userData.password === pass) {
-                if (!enforceUserStatus(userData)) return;
-                localStorage.setItem('kp_user_gmail', gmail);
-                currentUser = userData;
-                closeToast();
-                initAppView();
-            } else showAlert("Gmail သို့မဟုတ် Password မှားယွင်းနေပါသည်။", 'error');
+            const res = await fetch(`${API_BASE}/api/login`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ gmail, password: pass })
+            });
+            const data = await res.json();
+            if (!res.ok || !data.ok) return showAlert(data.error || "Gmail သို့မဟုတ် Password မှားယွင်းနေပါသည်။", 'error');
+
+            if (!enforceUserStatus(data.user)) return;
+            localStorage.setItem('kp_user_gmail', gmail);
+            currentUser = data.user;
+            closeToast();
+            initAppView();
         } catch (err) {
             showAlert(`အကောင့်ဝင်၍ မရသေးပါ။ (${err && err.message ? err.message : 'Network Error'})`, 'error');
         }
@@ -1181,18 +1172,18 @@
 
     function checkLocalAuth() {
         const gmail = localStorage.getItem('kp_user_gmail');
-        if (gmail) {
-            fetch(`${DB_URL}users/${gmail.replace(/\./g, '_')}.json`)
-                .then(r => r.ok ? r.json() : null)
-                .then(userData => {
-                    if (userData) {
-                        if (!enforceUserStatus(userData)) return;
-                        currentUser = userData;
-                        initAppView();
-                    }
-                })
-                .catch(() => {});
-        }
+        if (!gmail) return;
+        fetch(`${API_BASE}/api/me?gmail=${encodeURIComponent(gmail)}`)
+            .then(r => r.ok ? r.json() : null)
+            .then(data => {
+                if (data && data.ok && data.user) {
+                    if (!enforceUserStatus(data.user)) return;
+                    currentUser = data.user;
+                    latestOrdersMap = data.orders || {};
+                    initAppView();
+                }
+            })
+            .catch(() => {});
     }
 
     function initAppView() {
@@ -1265,35 +1256,45 @@
         document.getElementById('payPhone').innerText = type === 'wave' ? "09668639746" : "09671705735";
     }
 
+    function fileToBase64(file) {
+        return new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(reader.result);
+            reader.onerror = reject;
+            reader.readAsDataURL(file);
+        });
+    }
+
     async function submitDeposit() {
         const amount = parseFloat(document.getElementById('depAmount').value);
         const proofFile = document.getElementById('depProof').files[0];
         const lastDigits = document.getElementById('depLastDigits').value.trim();
         if (!selectedPayType || !amount || !lastDigits || !proofFile) return showAlert("အချက်အလက်များ ပြည့်စုံစွာ ဖြည့်ပါ။", 'error');
 
-        const orderId = `orkp${Math.floor(1000 + Math.random() * 9000)}`;
-        const nowMs = Date.now();
-        const time = new Date(nowMs).toLocaleString();
-        const userKey = currentUser.gmail.replace(/\./g, '_');
+        try {
+            showAlert("ခဏစောင့်ပါ...", 'info');
+            const proofBase64 = await fileToBase64(proofFile);
+            const res = await fetch(`${API_BASE}/api/deposit`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    gmail: currentUser.gmail,
+                    amount,
+                    payType: selectedPayType,
+                    lastDigits,
+                    proofBase64,
+                    proofName: proofFile.name
+                })
+            });
+            const data = await res.json();
+            if (!res.ok || !data.ok) return showAlert(data.error || "ငွေဖြည့်အော်ဒါ တင်၍ မရပါ။", 'error');
 
-        const formData = new FormData();
-        formData.append('chat_id', CHAT_ID);
-        formData.append('photo', proofFile);
-        formData.append('caption', `💰 *ငွေသွင်းအော်ဒါ*\n1. US: ${currentUser.usId}\n2. Order ID: ${orderId}\n3. ပမာဏ: ${amount} MMK\n4. Pay: ${selectedPayType}\n5. အချိန်: ${time}\n6. ကုဒ် ၅ လုံး: ${lastDigits}`);
-        formData.append('reply_markup', JSON.stringify({
-            inline_keyboard: [[
-                { text: "✅ အတည်ပြုမည်", callback_data: `dep_approve_${orderId}` },
-                { text: "❌ ငြင်းပယ်မည်", callback_data: `dep_menu_${orderId}` }
-            ]]
-        }));
-
-        try { await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/sendPhoto`, { method: 'POST', body: formData }); } catch (e) {}
-
-        const txData = { orderId, usId: currentUser.usId, userKey, gmail: currentUser.gmail, type: 'deposit', amount, status: 'pending', time, createdAt: nowMs, updatedAt: nowMs };
-        await fetch(`${DB_URL}orders/${orderId}.json`, { method: 'PUT', body: JSON.stringify(txData) });
-
-        showAlert("📨 Order တင်ခြင်း အောင်မြင်ပါသည်။", 'success');
-        showNavSection('orderSection', 'navOrder');
+            closeToast();
+            showAlert("📨 Order တင်ခြင်း အောင်မြင်ပါသည်။", 'success');
+            showNavSection('orderSection', 'navOrder');
+        } catch (err) {
+            showAlert(`ချိတ်ဆက်မှု မအောင်မြင်ပါ။ (${err && err.message ? err.message : 'Network Error'})`, 'error');
+        }
     }
 
     async function submitMlbbOrder() {
@@ -1303,24 +1304,32 @@
         if (!selectedMlbbItem) return showAlert("Diamond ထုပ် ရွေးချယ်ပါ!", 'error');
         if (currentUser.balance < selectedMlbbItem.price) return showAlert("လက်ကျန်ငွေ မလုံလောက်ပါ။", 'error');
 
-        const orderId = `ordi${Math.floor(1000 + Math.random() * 9000)}`;
-        const userKey = currentUser.gmail.replace(/\./g, '_');
-        const nowMs = Date.now();
-        const time = new Date(nowMs).toLocaleString();
+        try {
+            showAlert("ခဏစောင့်ပါ...", 'info');
+            const res = await fetch(`${API_BASE}/api/order/mlbb`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    gmail: currentUser.gmail,
+                    gameId,
+                    serverId,
+                    item: selectedMlbbItem.name,
+                    price: selectedMlbbItem.price
+                })
+            });
+            const data = await res.json();
+            if (!res.ok || !data.ok) return showAlert(data.error || "အော်ဒါ တင်၍ မရပါ။", 'error');
 
-        const newBalance = currentUser.balance - selectedMlbbItem.price;
-        await fetch(`${DB_URL}users/${userKey}/balance.json`, { method: 'PUT', body: JSON.stringify(newBalance) });
-        currentUser.balance = newBalance;
-        updateProfileDisplay();
-
-        const msg = `💎 *MLBB Diamond အော်ဒါ*\n1. US: ${currentUser.usId}\n2. Order ID: ${orderId}\n3. Game ID: ${gameId} (${serverId})\n4. Item: ${selectedMlbbItem.name}\n5. ကျသင့်ငွေ: ${selectedMlbbItem.price} MMK`;
-        await sendTelegramOrder(msg, `game_approve_${orderId}`, `game_menu_${orderId}`);
-
-        const txData = { orderId, usId: currentUser.usId, userKey, gmail: currentUser.gmail, type: 'mlbb', item: selectedMlbbItem.name, price: selectedMlbbItem.price, gameId, serverId, status: 'pending', time, createdAt: nowMs, updatedAt: nowMs };
-        await fetch(`${DB_URL}orders/${orderId}.json`, { method: 'PUT', body: JSON.stringify(txData) });
-
-        showAlert("📨 Order တင်ခြင်း အောင်မြင်ပါသည်။", 'success');
-        showNavSection('orderSection', 'navOrder');
+            if (typeof data.balance === 'number') {
+                currentUser.balance = data.balance;
+                updateProfileDisplay();
+            }
+            closeToast();
+            showAlert("📨 Order တင်ခြင်း အောင်မြင်ပါသည်။", 'success');
+            showNavSection('orderSection', 'navOrder');
+        } catch (err) {
+            showAlert(`ချိတ်ဆက်မှု မအောင်မြင်ပါ။ (${err && err.message ? err.message : 'Network Error'})`, 'error');
+        }
     }
 
     async function submitPubgOrder() {
@@ -1329,42 +1338,31 @@
         if (!selectedPubgItem) return showAlert("UC ထုပ် ရွေးချယ်ပါ!", 'error');
         if (currentUser.balance < selectedPubgItem.price) return showAlert("လက်ကျန်ငွေ မလုံလောက်ပါ။", 'error');
 
-        const orderId = `ordp${Math.floor(1000 + Math.random() * 9000)}`;
-        const userKey = currentUser.gmail.replace(/\./g, '_');
-        const nowMs = Date.now();
-        const time = new Date(nowMs).toLocaleString();
-
-        const newBalance = currentUser.balance - selectedPubgItem.price;
-        await fetch(`${DB_URL}users/${userKey}/balance.json`, { method: 'PUT', body: JSON.stringify(newBalance) });
-        currentUser.balance = newBalance;
-        updateProfileDisplay();
-
-        const msg = `🔥 *PUBG UC အော်ဒါ*\n1. US: ${currentUser.usId}\n2. Order ID: ${orderId}\n3. Game ID: ${gameId}\n4. Item: ${selectedPubgItem.name}\n5. ကျသင့်ငွေ: ${selectedPubgItem.price} MMK`;
-        await sendTelegramOrder(msg, `game_approve_${orderId}`, `game_menu_${orderId}`);
-
-        const txData = { orderId, usId: currentUser.usId, userKey, gmail: currentUser.gmail, type: 'pubg', item: selectedPubgItem.name, price: selectedPubgItem.price, gameId, status: 'pending', time, createdAt: nowMs, updatedAt: nowMs };
-        await fetch(`${DB_URL}orders/${orderId}.json`, { method: 'PUT', body: JSON.stringify(txData) });
-
-        showAlert("📨 Order တင်ခြင်း အောင်မြင်ပါသည်။", 'success');
-        showNavSection('orderSection', 'navOrder');
-    }
-
-    async function sendTelegramOrder(text, appCmd, menuCmd) {
         try {
-            await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/sendMessage`, {
+            showAlert("ခဏစောင့်ပါ...", 'info');
+            const res = await fetch(`${API_BASE}/api/order/pubg`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
-                    chat_id: CHAT_ID,
-                    text,
-                    parse_mode: 'Markdown',
-                    reply_markup: { inline_keyboard: [[
-                        { text: "✅ အတည်ပြုမည်", callback_data: appCmd },
-                        { text: "❌ ငြင်းပယ်မည်", callback_data: menuCmd }
-                    ]] }
+                    gmail: currentUser.gmail,
+                    gameId,
+                    item: selectedPubgItem.name,
+                    price: selectedPubgItem.price
                 })
             });
-        } catch (e) {}
+            const data = await res.json();
+            if (!res.ok || !data.ok) return showAlert(data.error || "အော်ဒါ တင်၍ မရပါ။", 'error');
+
+            if (typeof data.balance === 'number') {
+                currentUser.balance = data.balance;
+                updateProfileDisplay();
+            }
+            closeToast();
+            showAlert("📨 Order တင်ခြင်း အောင်မြင်ပါသည်။", 'success');
+            showNavSection('orderSection', 'navOrder');
+        } catch (err) {
+            showAlert(`ချိတ်ဆက်မှု မအောင်မြင်ပါ။ (${err && err.message ? err.message : 'Network Error'})`, 'error');
+        }
     }
 
     function startRealtimeSync() {
@@ -1372,28 +1370,24 @@
         const tick = async () => {
             if (!currentUser) return;
             try {
-                const userKey = currentUser.gmail.replace(/\./g, '_');
-                const userRes = await fetch(`${DB_URL}users/${userKey}.json`);
-                if (userRes.ok) {
-                    const freshUser = await userRes.json();
-                    if (freshUser) {
-                        if (!enforceUserStatus(freshUser)) return;
-                        currentUser = freshUser;
-                        updateProfileDisplay();
-                    }
+                const res = await fetch(`${API_BASE}/api/me?gmail=${encodeURIComponent(currentUser.gmail)}`);
+                if (!res.ok) return;
+                const data = await res.json();
+                if (!data || !data.ok) return;
+
+                if (data.user) {
+                    if (!enforceUserStatus(data.user)) return;
+                    currentUser = data.user;
+                    updateProfileDisplay();
                 }
-                const ordersRes = await fetch(`${DB_URL}orders.json`);
-                if (ordersRes.ok) {
-                    const allOrders = (await ordersRes.json()) || {};
-                    latestOrdersMap = allOrders;
-                    renderOrdersAndHistory(allOrders);
-                    updateMailBadge();
-                    if (!document.getElementById('inboxModal').classList.contains('hidden')) renderInboxView();
-                }
+                latestOrdersMap = data.orders || {};
+                renderOrdersAndHistory(latestOrdersMap);
+                updateMailBadge();
+                if (!document.getElementById('inboxModal').classList.contains('hidden')) renderInboxView();
             } catch (_) {}
         };
         tick();
-        syncTimer = setInterval(tick, 3000);
+        syncTimer = setInterval(tick, 5000);
     }
 
     function renderOrdersAndHistory(data) {
@@ -1447,13 +1441,24 @@
         const newP = document.getElementById('newPass').value;
         if (oldP !== currentUser.password) return showAlert("ယခင် Password မှားယွင်းနေပါသည်။", 'error');
         if (!validatePassword(newP)) return showAlert("Password အသစ်စည်းကမ်း မကိုက်ညီပါ။", 'error');
-        const userKey = currentUser.gmail.replace(/\./g, '_');
-        await fetch(`${DB_URL}users/${userKey}/password.json`, { method: 'PUT', body: JSON.stringify(newP) });
-        currentUser.password = newP;
-        showAlert("Password အောင်မြင်စွာ ပြောင်းလဲပြီးပါပြီ။", 'success');
-        document.getElementById('oldPass').value = "";
-        document.getElementById('newPass').value = "";
-        togglePasswordSection();
+
+        try {
+            const res = await fetch(`${API_BASE}/api/change-password`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ gmail: currentUser.gmail, oldPassword: oldP, newPassword: newP })
+            });
+            const data = await res.json();
+            if (!res.ok || !data.ok) return showAlert(data.error || "Password ပြောင်း၍ မရပါ။", 'error');
+
+            currentUser.password = newP;
+            showAlert("Password အောင်မြင်စွာ ပြောင်းလဲပြီးပါပြီ။", 'success');
+            document.getElementById('oldPass').value = "";
+            document.getElementById('newPass').value = "";
+            togglePasswordSection();
+        } catch (err) {
+            showAlert(`ချိတ်ဆက်မှု မအောင်မြင်ပါ။ (${err && err.message ? err.message : 'Network Error'})`, 'error');
+        }
     }
 
     function handleLogout() { localStorage.removeItem('kp_user_gmail'); location.reload(); }
