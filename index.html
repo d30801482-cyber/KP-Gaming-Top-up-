@@ -77,6 +77,7 @@
 
         .btn { width: 100%; padding: 12px; background: var(--primary-blue); color: #000; border: none; border-radius: 8px; font-weight: bold; cursor: pointer; transition: 0.2s; }
         .btn:hover { opacity: 0.9; }
+        .btn:disabled { opacity: 0.6; cursor: not-allowed; }
         .auth-toggle { text-align: center; margin-top: 15px; font-size: 13px; color: var(--text-gray); }
         .auth-toggle span { color: var(--primary-blue); cursor: pointer; text-decoration: underline; }
 
@@ -917,6 +918,7 @@
         document.getElementById('recNewPass').value = '';
         document.getElementById('recStatusText').innerText = '';
         document.getElementById('newPasswordBox').classList.add('hidden');
+        document.getElementById('submitRecoveryBtn').disabled = false;
         document.getElementById('recoveryModal').classList.remove('hidden');
     }
 
@@ -941,6 +943,9 @@
             balanceHint: Number(document.getElementById('recBalance').value || 0)
         };
 
+        const btn = document.getElementById('submitRecoveryBtn');
+        btn.disabled = true;
+
         try {
             document.getElementById('recStatusText').innerText = "Admin Group သို့ ပို့နေပါသည်...";
             const res = await fetch(`${API_BASE}/api/recovery-request`, {
@@ -948,10 +953,14 @@
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(payload)
             });
-            const data = await res.json();
-            if (!data.ok) {
-                const msg = data.error || "စာတန်းနဲ့ Gmail မမှတ်မိပါက အကြုံးမဝင်ပါ";
+
+            let data = null;
+            try { data = await res.json(); } catch (_) {}
+
+            if (!res.ok || !data || !data.ok) {
+                const msg = (data && data.error) ? data.error : `Server Error (${res.status})`;
                 document.getElementById('recStatusText').innerText = msg;
+                btn.disabled = false;
                 return showAlert(msg, 'error');
             }
 
@@ -961,22 +970,29 @@
             clearInterval(recoveryPollTimer);
             recoveryPollTimer = setInterval(async () => {
                 if (!currentRecoveryReqId) return;
-                const stRes = await fetch(`${API_BASE}/api/recovery-status/${currentRecoveryReqId}`);
-                const st = await stRes.json();
-                if (!st.ok || !st.data) return;
+                try {
+                    const stRes = await fetch(`${API_BASE}/api/recovery-status/${currentRecoveryReqId}`);
+                    if (!stRes.ok) return;
+                    const st = await stRes.json();
+                    if (!st.ok || !st.data) return;
 
-                if (st.data.status === 'approved') {
-                    clearInterval(recoveryPollTimer);
-                    document.getElementById('recStatusText').innerText = "✅ Admin အတည်ပြုပြီးပါပြီ။ Password အသစ် ထည့်ပါ။";
-                    document.getElementById('newPasswordBox').classList.remove('hidden');
-                } else if (st.data.status === 'rejected') {
-                    clearInterval(recoveryPollTimer);
-                    document.getElementById('newPasswordBox').classList.add('hidden');
-                    document.getElementById('recStatusText').innerText = "❌ ငြင်းပယ်ခံရပါသည်။ ဖောင်ထပ်ဖြည့်ပါ။";
-                }
+                    if (st.data.status === 'approved') {
+                        clearInterval(recoveryPollTimer);
+                        btn.disabled = false;
+                        document.getElementById('recStatusText').innerText = "✅ Admin အတည်ပြုပြီးပါပြီ။ Password အသစ် ထည့်ပါ။";
+                        document.getElementById('newPasswordBox').classList.remove('hidden');
+                    } else if (st.data.status === 'rejected') {
+                        clearInterval(recoveryPollTimer);
+                        btn.disabled = false;
+                        document.getElementById('newPasswordBox').classList.add('hidden');
+                        document.getElementById('recStatusText').innerText = "❌ ငြင်းပယ်ခံရပါသည်။ ဖောင်ထပ်ဖြည့်ပါ။";
+                    }
+                } catch (_) {}
             }, 3000);
         } catch (err) {
-            document.getElementById('recStatusText').innerText = "ချိတ်ဆက်မှု မအောင်မြင်ပါ။";
+            btn.disabled = false;
+            const detail = err && err.message ? err.message : 'Network Error';
+            document.getElementById('recStatusText').innerText = `ချိတ်ဆက်မှု မအောင်မြင်ပါ။ (${detail})`;
         }
     }
 
@@ -992,14 +1008,15 @@
                 body: JSON.stringify({ reqId: currentRecoveryReqId, newPassword })
             });
             const data = await res.json();
-            if (!data.ok) return showAlert(data.error || "ပြောင်း၍ မရပါ။", 'error');
+            if (!res.ok || !data.ok) return showAlert(data.error || "ပြောင်း၍ မရပါ။", 'error');
 
             clearInterval(recoveryPollTimer);
             document.getElementById('newPasswordBox').classList.add('hidden');
             document.getElementById('recStatusText').innerText = "✅ Password အသစ် အစားထိုးပြီးပါပြီ။ အမြဲအသုံးပြုလို့ရပါပြီ။";
             showAlert("Password အသစ် အောင်မြင်စွာ ပြောင်းလဲပြီးပါပြီ!", 'success');
         } catch (err) {
-            showAlert("ချိတ်ဆက်မှု မအောင်မြင်ပါ။", 'error');
+            const detail = err && err.message ? err.message : 'Network Error';
+            showAlert(`ချိတ်ဆက်မှု မအောင်မြင်ပါ။ (${detail})`, 'error');
         }
     }
 
@@ -1073,9 +1090,12 @@
         const userKey = gmail.replace(/\./g, '_');
         try {
             showAlert("ခဏစောင့်ပါ...", 'info');
-            const check = await (await fetch(`${DB_URL}users/${userKey}.json`)).json();
+            const res = await fetch(`${DB_URL}users/${userKey}.json`);
+            if (!res.ok) return showAlert(`DB Error (${res.status})`, 'error');
+            const check = await res.json();
             if (check && check.password) return showAlert("ဤ Gmail ဖြင့် အကောင့်ဖွင့်ထားပြီးသား ဖြစ်ပါသည်။", 'error');
-            const count = (await (await fetch(`${DB_URL}user_count.json`)).json()) || 0;
+            const countRes = await fetch(`${DB_URL}user_count.json`);
+            const count = (await countRes.json()) || 0;
             const newCount = count + 1;
             const userData = {
                 usId: `US-${String(newCount).padStart(3, '0')}`,
@@ -1092,7 +1112,9 @@
             closeToast();
             initAppView();
             showAlert("အကောင့်သစ် အောင်မြင်စွာ ဖွင့်ပြီးပါပြီ!", 'success');
-        } catch (err) { showAlert("ဒေတာချိတ်ဆက်မှု မရရှိပါ။", 'error'); }
+        } catch (err) {
+            showAlert(`ဒေတာချိတ်ဆက်မှု မရရှိပါ။ (${err && err.message ? err.message : 'Network Error'})`, 'error');
+        }
     }
 
     async function handleLogin() {
@@ -1102,7 +1124,9 @@
         const userKey = gmail.replace(/\./g, '_');
         try {
             showAlert("ခဏစောင့်ပါ...", 'info');
-            const userData = await (await fetch(`${DB_URL}users/${userKey}.json`)).json();
+            const res = await fetch(`${DB_URL}users/${userKey}.json`);
+            if (!res.ok) return showAlert(`DB Error (${res.status})`, 'error');
+            const userData = await res.json();
             if (userData && userData.password === pass) {
                 if (!enforceUserStatus(userData)) return;
                 localStorage.setItem('kp_user_gmail', gmail);
@@ -1110,19 +1134,24 @@
                 closeToast();
                 initAppView();
             } else showAlert("Gmail သို့မဟုတ် Password မှားယွင်းနေပါသည်။", 'error');
-        } catch (err) { showAlert("အကောင့်ဝင်၍ မရသေးပါ။", 'error'); }
+        } catch (err) {
+            showAlert(`အကောင့်ဝင်၍ မရသေးပါ။ (${err && err.message ? err.message : 'Network Error'})`, 'error');
+        }
     }
 
     function checkLocalAuth() {
         const gmail = localStorage.getItem('kp_user_gmail');
         if (gmail) {
-            fetch(`${DB_URL}users/${gmail.replace(/\./g, '_')}.json`).then(r => r.json()).then(userData => {
-                if (userData) {
-                    if (!enforceUserStatus(userData)) return;
-                    currentUser = userData;
-                    initAppView();
-                }
-            });
+            fetch(`${DB_URL}users/${gmail.replace(/\./g, '_')}.json`)
+                .then(r => r.ok ? r.json() : null)
+                .then(userData => {
+                    if (userData) {
+                        if (!enforceUserStatus(userData)) return;
+                        currentUser = userData;
+                        initAppView();
+                    }
+                })
+                .catch(() => {});
         }
     }
 
@@ -1302,18 +1331,26 @@
         if (syncTimer) clearInterval(syncTimer);
         const tick = async () => {
             if (!currentUser) return;
-            const userKey = currentUser.gmail.replace(/\./g, '_');
-            const freshUser = await (await fetch(`${DB_URL}users/${userKey}.json`)).json();
-            if (freshUser) {
-                if (!enforceUserStatus(freshUser)) return;
-                currentUser = freshUser;
-                updateProfileDisplay();
-            }
-            const allOrders = (await (await fetch(`${DB_URL}orders.json`)).json()) || {};
-            latestOrdersMap = allOrders;
-            renderOrdersAndHistory(allOrders);
-            updateMailBadge();
-            if (!document.getElementById('inboxModal').classList.contains('hidden')) renderInboxView();
+            try {
+                const userKey = currentUser.gmail.replace(/\./g, '_');
+                const userRes = await fetch(`${DB_URL}users/${userKey}.json`);
+                if (userRes.ok) {
+                    const freshUser = await userRes.json();
+                    if (freshUser) {
+                        if (!enforceUserStatus(freshUser)) return;
+                        currentUser = freshUser;
+                        updateProfileDisplay();
+                    }
+                }
+                const ordersRes = await fetch(`${DB_URL}orders.json`);
+                if (ordersRes.ok) {
+                    const allOrders = (await ordersRes.json()) || {};
+                    latestOrdersMap = allOrders;
+                    renderOrdersAndHistory(allOrders);
+                    updateMailBadge();
+                    if (!document.getElementById('inboxModal').classList.contains('hidden')) renderInboxView();
+                }
+            } catch (_) {}
         };
         tick();
         syncTimer = setInterval(tick, 3000);
