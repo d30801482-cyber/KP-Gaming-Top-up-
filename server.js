@@ -145,7 +145,7 @@ function formatUserInfoHtml(userKey, u, orderCount = 0) {
     `<b>👤 User Info</b>\n` +
     `• US ID: <code>${escapeHtml(u.usId || "-")}</code>\n` +
     `• Key: <code>${escapeHtml(userKey)}</code>\n` +
-    `• Gmail: ${escapeHtml(u.gmail || "-")}\n` +
+    `• Gmail: <code>${escapeHtml(u.gmail || "-")}</code>\n` +
     `• Balance: ${escapeHtml(u.balance ?? 0)} MMK\n` +
     `• Status: <b>${escapeHtml(u.status || "active")}</b>\n` +
     `• Ban Reason: ${escapeHtml(u.banReason || "-")}\n` +
@@ -455,9 +455,9 @@ app.post("/api/recovery-request", async (req, res) => {
     await sendTelegramMessage(
       `🔑 <b>Password Recovery Request</b>\n` +
         `• Req ID: <code>${escapeHtml(reqId)}</code>\n` +
-        `• Gmail: ${escapeHtml(gmail)}\n` +
+        `• Gmail: <code>/find ${escapeHtml(gmail)}</code>\n` +
         `• US ID (Req): ${escapeHtml(recData.userId || "-")}\n` +
-        `• US ID (DB): ${escapeHtml(dbUser?.usId || "Not found")}\n` +
+        `• US ID (DB): <code>${escapeHtml(dbUser?.usId || "Not found")}</code>\n` +
         `• Status (DB): ${escapeHtml(dbUser?.status || "-")}\n` +
         `• Ban Reason: ${escapeHtml(dbUser?.banReason || "-")}\n` +
         `• Balance (DB): ${escapeHtml(dbUser?.balance ?? "-")} MMK\n` +
@@ -519,13 +519,30 @@ app.post("/api/recovery-reset-password", async (req, res) => {
 // Telegram Webhook (Commands + Callbacks)
 app.post("/telegram-webhook", async (req, res) => {
   try {
-    // 1. Text Commands (/find US-001)
+    // 1. Text Commands (/start, /find US-001)
     const msg = req.body?.message;
     if (msg?.text) {
       const text = String(msg.text).trim();
       const msgChatId = msg.chat?.id;
-      const match = text.match(/^\/find(?:@\w+)?\s+(.+)$/i);
 
+      if (/^\/start(?:@\w+)?$/i.test(text) && msgChatId) {
+        await sendTelegramMessage(
+          `👋 <b>KP Gaming Top-Up Admin Bot</b>\n\n` +
+            `User အချက်အလက်ကို ရှာဖွေရန် အောက်ပါ command ကို အသုံးပြုပါ—\n` +
+            `• <code>/find US-001</code>\n` +
+            `• <code>/find user@gmail.com</code>\n\n` +
+            `📌 <b>လုပ်ဆောင်နိုင်သည်များ</b>\n` +
+            `• User balance, status, orders ကြည့်ရှုခြင်း\n` +
+            `• 🚫 Account Ban / ✅ Unban ပြုလုပ်ခြင်း\n` +
+            `• Order / Deposit / Recovery ခလုပ်များဖြင့် အတည်ပြုခြင်း / ငြင်းပယ်ခြင်း`,
+          null,
+          msgChatId,
+          "HTML"
+        );
+        return res.json({ ok: true });
+      }
+
+      const match = text.match(/^\/find(?:@\w+)?\s+(.+)$/i);
       if (match && msgChatId) {
         const query = match[1].trim();
         const lowerQuery = query.toLowerCase();
