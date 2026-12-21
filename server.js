@@ -38,6 +38,19 @@ function escapeHtml(value) {
     .replace(/"/g, "&quot;");
 }
 
+function formatMyanmarTime(ms = Date.now()) {
+  return new Date(ms).toLocaleString("en-GB", {
+    timeZone: "Asia/Yangon",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: true,
+  });
+}
+
 async function dbGet(path) {
   const res = await fetch(`${DB_URL}${path}.json`);
   if (!res.ok) throw new Error(`DB GET failed (${res.status})`);
@@ -278,7 +291,7 @@ app.post("/api/deposit", async (req, res) => {
 
     const orderId = `orkp${Math.floor(1000 + Math.random() * 9000)}`;
     const nowMs = Date.now();
-    const time = new Date(nowMs).toLocaleString();
+    const time = formatMyanmarTime(nowMs);
 
     await sendTelegramPhotoBase64(
       proofBase64,
@@ -331,13 +344,13 @@ app.post("/api/order/mlbb", async (req, res) => {
 
     const orderId = `ordi${Math.floor(1000 + Math.random() * 9000)}`;
     const nowMs = Date.now();
-    const time = new Date(nowMs).toLocaleString();
+    const time = formatMyanmarTime(nowMs);
     const newBalance = (user.balance || 0) - price;
 
     await dbPut(`/users/${userKey}/balance`, newBalance);
 
     await sendTelegramMessage(
-      `💎 <b>MLBB Diamond အော်ဒါ</b>\n1. US: ${escapeHtml(user.usId)}\n2. Order ID: <code>${orderId}</code>\n3. Game ID: ${escapeHtml(gameId)} (${escapeHtml(serverId)})\n4. Item: ${escapeHtml(item)}\n5. ကျသင့်ငွေ: ${price} MMK`,
+      `💎 <b>MLBB Diamond အော်ဒါ</b>\n1. US: ${escapeHtml(user.usId)}\n2. Order ID: <code>${orderId}</code>\n3. Game ID: ${escapeHtml(gameId)} (${escapeHtml(serverId)})\n4. Item: ${escapeHtml(item)}\n5. ကျသင့်ငွေ: ${price} MMK\n6. အချိန်: ${escapeHtml(time)}`,
       {
         inline_keyboard: [[
           { text: "✅ အတည်ပြုမည်", callback_data: `game_approve_${orderId}` },
@@ -388,13 +401,13 @@ app.post("/api/order/pubg", async (req, res) => {
 
     const orderId = `ordp${Math.floor(1000 + Math.random() * 9000)}`;
     const nowMs = Date.now();
-    const time = new Date(nowMs).toLocaleString();
+    const time = formatMyanmarTime(nowMs);
     const newBalance = (user.balance || 0) - price;
 
     await dbPut(`/users/${userKey}/balance`, newBalance);
 
     await sendTelegramMessage(
-      `🔥 <b>PUBG UC အော်ဒါ</b>\n1. US: ${escapeHtml(user.usId)}\n2. Order ID: <code>${orderId}</code>\n3. Game ID: ${escapeHtml(gameId)}\n4. Item: ${escapeHtml(item)}\n5. ကျသင့်ငွေ: ${price} MMK`,
+      `🔥 <b>PUBG UC အော်ဒါ</b>\n1. US: ${escapeHtml(user.usId)}\n2. Order ID: <code>${orderId}</code>\n3. Game ID: ${escapeHtml(gameId)}\n4. Item: ${escapeHtml(item)}\n5. ကျသင့်ငွေ: ${price} MMK\n6. အချိန်: ${escapeHtml(time)}`,
       {
         inline_keyboard: [[
           { text: "✅ အတည်ပြုမည်", callback_data: `game_approve_${orderId}` },
@@ -439,6 +452,7 @@ app.post("/api/recovery-request", async (req, res) => {
     const dbUser = await dbGet(`/users/${userKey}`).catch(() => null);
 
     const reqId = `rec${Date.now()}${Math.floor(100 + Math.random() * 900)}`;
+    const nowMs = Date.now();
     const recData = {
       reqId,
       gmail,
@@ -447,7 +461,7 @@ app.post("/api/recovery-request", async (req, res) => {
       oldPasswordHint: String(req.body?.oldPasswordHint || ""),
       balanceHint: Number(req.body?.balanceHint || 0),
       status: "pending",
-      createdAt: Date.now(),
+      createdAt: nowMs,
     };
 
     await dbPut(`/recovery_requests/${reqId}`, recData);
@@ -463,7 +477,8 @@ app.post("/api/recovery-request", async (req, res) => {
         `• Balance (DB): ${escapeHtml(dbUser?.balance ?? "-")} MMK\n` +
         `• Orders Hint: ${escapeHtml(recData.orderCount)}\n` +
         `• Old Pass Hint: ${escapeHtml(recData.oldPasswordHint || "-")}\n` +
-        `• Balance Hint: ${escapeHtml(recData.balanceHint)} MMK`,
+        `• Balance Hint: ${escapeHtml(recData.balanceHint)} MMK\n` +
+        `• Time: ${escapeHtml(formatMyanmarTime(nowMs))}`,
       {
         inline_keyboard: [[
           { text: "✅ အတည်ပြုမည်", callback_data: `rec_approve_${reqId}` },
